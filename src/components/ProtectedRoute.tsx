@@ -1,4 +1,5 @@
 import React from 'react';
+import { Navigate } from 'react-router-dom';
 import { UserProfile } from '../types';
 
 interface ProtectedRouteProps {
@@ -20,8 +21,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ user, loading, c
   }
 
   if (!user) {
-    window.location.hash = '#/login';
-    return null;
+    return <Navigate to="/login" replace />;
   }
 
   return <>{children}</>;

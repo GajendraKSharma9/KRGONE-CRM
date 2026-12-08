@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { initializeFirestore, getFirestore, Firestore } from 'firebase/firestore';
+import { initializeFirestore, getFirestore, Firestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getAnalytics, isSupported, Analytics } from 'firebase/analytics';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 
@@ -26,7 +26,7 @@ if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
   }).catch(() => {});
 }
 
-const databaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID || firebaseConfigJson.firestoreDatabaseId;
+export const databaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID || firebaseConfigJson.firestoreDatabaseId;
 
 function getOrInitFirestore(): Firestore {
   try {
@@ -42,5 +42,18 @@ function getOrInitFirestore(): Firestore {
 
 export const db = getOrInitFirestore();
 
-export default app;
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
 
+if (typeof window !== 'undefined') {
+  testConnection();
+}
+
+export default app;

@@ -12,22 +12,29 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { Business } from '../types';
+import { DEMO_ORG_ID, DEMO_STORAGE_KEYS, isDemoSession } from './demoService';
 
 const COLLECTION_NAME = 'businesses';
 const LOCAL_STORAGE_KEY = 'krg_businesses_store';
 
-function getLocalStore(): Business[] {
+function getStorageKey(organizationId?: string): string {
+  return isDemoSession() || organizationId === DEMO_ORG_ID
+    ? DEMO_STORAGE_KEYS.businesses
+    : LOCAL_STORAGE_KEY;
+}
+
+function getLocalStore(organizationId?: string): Business[] {
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    const raw = localStorage.getItem(getStorageKey(organizationId));
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
   }
 }
 
-function saveLocalStore(items: Business[]): void {
+function saveLocalStore(items: Business[], organizationId?: string): void {
   try {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(items));
+    localStorage.setItem(getStorageKey(organizationId), JSON.stringify(items));
   } catch (e) {
     console.warn('Failed to save to localStorage:', e);
   }
@@ -47,6 +54,12 @@ export const businessService = {
   // Retrieve all businesses belonging to the user's organization
   async getBusinesses(organizationId: string): Promise<Business[]> {
     if (!organizationId) return [];
+
+    if (isDemoSession() || organizationId === DEMO_ORG_ID) {
+      return getLocalStore(DEMO_ORG_ID)
+        .filter(b => b.organizationId === DEMO_ORG_ID)
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    }
 
     let firestoreList: Business[] = [];
     
@@ -99,6 +112,8 @@ export const businessService = {
 
   // Get number of local items that are not yet verified in Firestore
   async getUnsyncedCount(organizationId: string): Promise<number> {
+    if (isDemoSession() || organizationId === DEMO_ORG_ID) return 0;
+
     const localStore = getLocalStore().filter(b => b.organizationId === organizationId || !b.organizationId);
     if (localStore.length === 0) return 0;
 
@@ -128,6 +143,11 @@ export const businessService = {
 
   // Method to explicitly trigger syncing local records to Firestore using writeBatch
   async syncUnsyncedToFirestore(organizationId: string): Promise<{ syncedCount: number; failedCount: number; totalCount: number }> {
+    if (isDemoSession() || organizationId === DEMO_ORG_ID) {
+      const demoCount = getLocalStore(DEMO_ORG_ID).length;
+      return { syncedCount: 0, failedCount: 0, totalCount: demoCount };
+    }
+
     const localStore = getLocalStore();
     
     // Step 1: Query Firestore to get existing document IDs & items under the organization
@@ -191,6 +211,7 @@ export const businessService = {
           createdAt: item.createdAt || new Date().toISOString(),
           updatedAt: item.updatedAt || new Date().toISOString()
         };
+        if (item.subCategory) payload.subCategory = item.subCategory.trim();
         if (item.city) payload.city = item.city.trim();
         if (item.leadTemperature) payload.leadTemperature = item.leadTemperature;
         if (item.assignedTelecallerId) payload.assignedTelecallerId = item.assignedTelecallerId;
@@ -246,6 +267,9 @@ export const businessService = {
   // Get single business by ID
   async getBusinessById(id: string): Promise<Business | null> {
     if (!id) return null;
+    if (isDemoSession()) {
+      return getLocalStore(DEMO_ORG_ID).find(b => b.id === id) || null;
+    }
     try {
       const docRef = doc(db, COLLECTION_NAME, id);
       const snapshot = await getDoc(docRef);
@@ -267,8 +291,9 @@ export const businessService = {
   // Add a single business
   async addBusiness(data: Omit<Business, 'id'>): Promise<Business> {
     const now = new Date().toISOString();
+    const demo = isDemoSession() || data.organizationId === DEMO_ORG_ID;
     const payload: Record<string, any> = {
-      organizationId: data.organizationId || 'org_default',
+      organizationId: demo ? DEMO_ORG_ID : (data.organizationId || 'org_default'),
       companyName: (data.companyName || '').trim(),
       contactPerson: (data.contactPerson || '').trim(),
       mobile: (data.mobile || '').trim(),
@@ -278,6 +303,7 @@ export const businessService = {
       createdAt: data.createdAt || now,
       updatedAt: data.updatedAt || now
     };
+    if (data.subCategory) payload.subCategory = data.subCategory.trim();
     if (data.city) payload.city = data.city.trim();
     if (data.leadTemperature) payload.leadTemperature = data.leadTemperature;
     if (data.assignedTelecallerId) payload.assignedTelecallerId = data.assignedTelecallerId;
@@ -290,13 +316,15 @@ export const businessService = {
     if (data.dealValue !== undefined) payload.dealValue = data.dealValue;
     if (data.expectedClosureDate) payload.expectedClosureDate = data.expectedClosureDate;
 
-    let generatedId = `biz_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    let generatedId = `${demo ? 'demo_biz' : 'biz'}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-    try {
-      const docRef = await addDoc(collection(db, COLLECTION_NAME), payload);
-      generatedId = docRef.id;
-    } catch (error) {
-      console.warn('Firestore addDoc failed, persisting to local storage:', error);
+    if (!demo) {
+      try {
+        const docRef = await addDoc(collection(db, COLLECTION_NAME), payload);
+        generatedId = docRef.id;
+      } catch (error) {
+        console.warn('Firestore addDoc failed, persisting to local storage:', error);
+      }
     }
 
     const newBusiness: Business = {
@@ -305,9 +333,9 @@ export const businessService = {
     } as Business;
 
     // Always update local store
-    const localStore = getLocalStore();
+    const localStore = getLocalStore(payload.organizationId);
     localStore.unshift(newBusiness);
-    saveLocalStore(localStore);
+    saveLocalStore(localStore, payload.organizationId);
 
     return newBusiness;
   },
@@ -329,6 +357,7 @@ export const businessService = {
         createdAt: data.createdAt || now,
         updatedAt: data.updatedAt || now
       };
+      if (data.subCategory) payload.subCategory = data.subCategory.trim();
       if (data.city) payload.city = data.city.trim();
       if (data.leadTemperature) payload.leadTemperature = data.leadTemperature;
       if (data.assignedTelecallerId) payload.assignedTelecallerId = data.assignedTelecallerId;
@@ -341,6 +370,18 @@ export const businessService = {
       if (data.expectedClosureDate) payload.expectedClosureDate = data.expectedClosureDate;
       return payload;
     });
+
+    if (isDemoSession()) {
+      const inserted: Business[] = preparedRecords.map((payload, idx) => ({
+        id: `demo_biz_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
+        ...payload,
+        organizationId: DEMO_ORG_ID
+      } as Business));
+      if (onProgress) onProgress(inserted.length, preparedRecords.length);
+      const currentDemo = getLocalStore(DEMO_ORG_ID);
+      saveLocalStore(mergeUniqueBusinesses([...inserted, ...currentDemo]), DEMO_ORG_ID);
+      return inserted;
+    }
 
     const chunkSize = 100;
     const inserted: Business[] = [];
@@ -405,17 +446,19 @@ export const businessService = {
 
   // Update existing business
   async updateBusiness(id: string, data: Partial<Business>): Promise<void> {
-    const docRef = doc(db, COLLECTION_NAME, id);
     const updateData = {
       ...data,
       updatedAt: new Date().toISOString()
     };
     delete updateData.id;
 
-    try {
-      await updateDoc(docRef, updateData);
-    } catch (error) {
-      console.warn('Firestore updateDoc failed, updating local storage:', error);
+    if (!isDemoSession()) {
+      const docRef = doc(db, COLLECTION_NAME, id);
+      try {
+        await updateDoc(docRef, updateData);
+      } catch (error) {
+        console.warn('Firestore updateDoc failed, updating local storage:', error);
+      }
     }
 
     // Update local storage
@@ -429,16 +472,73 @@ export const businessService = {
 
   // Delete business
   async deleteBusiness(id: string): Promise<void> {
-    const docRef = doc(db, COLLECTION_NAME, id);
-    try {
-      await deleteDoc(docRef);
-    } catch (error) {
-      console.warn('Firestore deleteDoc failed, deleting from local storage:', error);
+    if (!isDemoSession()) {
+      const docRef = doc(db, COLLECTION_NAME, id);
+      try {
+        await deleteDoc(docRef);
+      } catch (error) {
+        console.warn('Firestore deleteDoc failed, deleting from local storage:', error);
+      }
     }
 
     // Delete from local storage
     const localStore = getLocalStore();
     const filtered = localStore.filter(b => b.id !== id);
     saveLocalStore(filtered);
+  },
+
+  // Bulk update Category (industry) and Sub-Category across multiple contacts
+  async batchUpdateCategory(
+    businessIds: string[],
+    category: string,
+    subCategory: string = ''
+  ): Promise<void> {
+    if (!businessIds.length) return;
+    const now = new Date().toISOString();
+    const cleanCat = (category || 'General').trim();
+    const cleanSub = (subCategory || '').trim();
+
+    if (!isDemoSession()) {
+      const chunkSize = 100;
+      for (let i = 0; i < businessIds.length; i += chunkSize) {
+        const chunk = businessIds.slice(i, i + chunkSize);
+        const batch = writeBatch(db);
+        chunk.forEach((id) => {
+          if (!id.startsWith('biz_')) {
+            batch.update(doc(db, COLLECTION_NAME, id), {
+              industry: cleanCat,
+              subCategory: cleanSub,
+              updatedAt: now
+            });
+          }
+        });
+        try {
+          await batch.commit();
+        } catch (error) {
+          console.warn('Batch category update to Firestore failed, updating individually / local store:', error);
+          for (const id of chunk) {
+            if (!id.startsWith('biz_')) {
+              try {
+                await updateDoc(doc(db, COLLECTION_NAME, id), {
+                  industry: cleanCat,
+                  subCategory: cleanSub,
+                  updatedAt: now
+                });
+              } catch {
+                // keep local sync fallback
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const idSet = new Set(businessIds);
+    const localStore = getLocalStore().map((b) =>
+      b.id && idSet.has(b.id)
+        ? { ...b, industry: cleanCat, subCategory: cleanSub, updatedAt: now }
+        : b
+    );
+    saveLocalStore(localStore);
   }
 };

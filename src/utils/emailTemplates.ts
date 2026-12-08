@@ -6,7 +6,12 @@
  * 2. Follow-up Email: "Following up — KRGONE & [Company Name]"
  */
 
-import { cleanContactName, cleanCompanyName, calculateNextFollowUpDate } from './whatsappTemplates';
+import {
+  cleanCompanyName,
+  formatContactGreeting,
+  applyOutreachPlaceholders,
+  OutreachTemplateVars
+} from './whatsappTemplates';
 
 export interface EmailSenderInfo {
   name?: string;
@@ -116,44 +121,145 @@ export function getAssignedEmailTemplate(status?: string): 'cold' | 'followup' {
 }
 
 /**
- * Generates subject line for email.
+ * Generates subject line for fixed email template.
  */
 export function buildEmailSubject(
   templateType: 'cold' | 'followup',
-  companyName?: string
+  companyName?: string,
+  extraVars?: Partial<OutreachTemplateVars>
 ): string {
   const config = EMAIL_TEMPLATES[templateType] || EMAIL_TEMPLATES.cold;
-  const company = cleanCompanyName(companyName);
-  return config.defaultSubject.replace(/{CompanyName}/g, company);
+  return applyOutreachPlaceholders(config.defaultSubject, {
+    companyName,
+    ...extraVars
+  });
 }
 
 /**
- * Generates personalized plain-text email body.
+ * Generates subject line for a custom batch draft or preset.
+ */
+export function buildCustomEmailSubject(
+  customSubject: string,
+  vars: OutreachTemplateVars
+): string {
+  return applyOutreachPlaceholders(customSubject, vars);
+}
+
+/**
+ * Generates personalized plain-text email body for fixed template.
  */
 export function buildEmailBody(
   templateType: 'cold' | 'followup',
   contactPerson?: string,
   companyName?: string,
-  sender?: EmailSenderInfo
+  sender?: EmailSenderInfo,
+  extraVars?: Partial<OutreachTemplateVars>
 ): string {
   const config = EMAIL_TEMPLATES[templateType] || EMAIL_TEMPLATES.cold;
-  const contact = cleanContactName(contactPerson);
-  const company = cleanCompanyName(companyName);
-
   const senderName = (sender?.name && sender.name.trim()) || DEFAULT_SENDER.name!;
   const senderEmail = (sender?.email && sender.email.trim()) || DEFAULT_SENDER.email!;
   const senderPhone = (sender?.phone && sender.phone.trim()) || DEFAULT_SENDER.phone!;
 
-  return config.template
-    .replace(/{ContactName}/g, contact)
-    .replace(/{CompanyName}/g, company)
-    .replace(/{SenderName}/g, senderName)
-    .replace(/{SenderEmail}/g, senderEmail)
-    .replace(/{SenderPhone}/g, senderPhone);
+  return applyOutreachPlaceholders(config.template, {
+    contactPerson,
+    companyName,
+    senderName,
+    senderEmail,
+    senderPhone,
+    ...extraVars
+  });
 }
 
 /**
- * Generates clean, authentic HTML layout (styled to look 100% human-crafted for maximum Primary Inbox deliverability).
+ * Generates personalized plain-text email body for a custom batch draft or preset.
+ */
+export function buildCustomEmailBody(
+  customBody: string,
+  vars: OutreachTemplateVars,
+  sender?: EmailSenderInfo
+): string {
+  const senderName = vars.senderName || (sender?.name && sender.name.trim()) || DEFAULT_SENDER.name!;
+  const senderEmail = vars.senderEmail || (sender?.email && sender.email.trim()) || DEFAULT_SENDER.email!;
+  const senderPhone = vars.senderPhone || (sender?.phone && sender.phone.trim()) || DEFAULT_SENDER.phone!;
+
+  return applyOutreachPlaceholders(customBody, {
+    ...vars,
+    senderName,
+    senderEmail,
+    senderPhone
+  });
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatInlineHtml(escapedLine: string): string {
+  let out = escapedLine;
+  // Convert *bold* spans (no leading/trailing spaces inside *)
+  out = out.replace(/\*([^\s*][^*]*?[^\s*]|[^\s*])\*/g, '<strong>$1</strong>');
+  // Linkify URLs (https://, http://, or www.)
+  out = out.replace(
+    /\b((?:https?:\/\/|www\.)[^\s<]+)/gi,
+    (match) => {
+      const href = match.toLowerCase().startsWith('http') ? match : `https://${match}`;
+      return `<a href="${href}" target="_blank" rel="noopener noreferrer" style="color: #2563eb; text-decoration: underline;">${match}</a>`;
+    }
+  );
+  // Linkify email addresses not already inside an href or tag
+  out = out.replace(
+    /(^|[\s(])([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g,
+    '$1<a href="mailto:$2" style="color: #334155; text-decoration: none;">$2</a>'
+  );
+  return out;
+}
+
+/**
+ * Converts any edited or custom plain-text email body into a clean,
+ * authentic Primary-Inbox HTML email while faithfully preserving every edit.
+ */
+export function buildEmailHtmlFromBody(plainTextBody: string): string {
+  const normalized = (plainTextBody || '').replace(/\r\n/g, '\n').trim();
+  const blocks = normalized ? normalized.split(/\n{2,}/) : [''];
+
+  const htmlBlocks = blocks.map((block) => {
+    const lines = block.split('\n');
+    const isBulletList = lines.length > 0 && lines.every((l) => /^\s*[•\-]\s+/.test(l));
+    if (isBulletList) {
+      const items = lines
+        .map((l) => l.replace(/^\s*[•\-]\s+/, ''))
+        .map((l) => `<li style="margin-bottom: 5px;">${formatInlineHtml(escapeHtml(l))}</li>`)
+        .join('');
+      return `<ul style="margin: 0 0 16px 0; padding-left: 22px; color: #0f172a;">${items}</ul>`;
+    }
+
+    const formattedLines = lines
+      .map((l) => formatInlineHtml(escapeHtml(l)))
+      .join('<br>');
+    return `<p style="margin: 0 0 14px 0;">${formattedLines}</p>`;
+  });
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14.5px; line-height: 1.6; color: #1e293b; margin: 0; padding: 0; background-color: #ffffff;">
+  <div style="max-width: 600px; padding: 12px 0;">
+    ${htmlBlocks.join('\n    ')}
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Generates clean, authentic HTML layout for fixed templates (styled to look 100% human-crafted for maximum Primary Inbox deliverability).
  */
 export function buildEmailHtml(
   templateType: 'cold' | 'followup',
@@ -161,11 +267,12 @@ export function buildEmailHtml(
   companyName?: string,
   sender?: EmailSenderInfo
 ): string {
-  const contact = cleanContactName(contactPerson);
-  const company = cleanCompanyName(companyName);
-  const senderName = (sender?.name && sender.name.trim()) || DEFAULT_SENDER.name!;
-  const senderEmail = (sender?.email && sender.email.trim()) || DEFAULT_SENDER.email!;
-  const senderPhone = (sender?.phone && sender.phone.trim()) || DEFAULT_SENDER.phone!;
+  const greeting = escapeHtml(formatContactGreeting(contactPerson));
+  const company = escapeHtml(cleanCompanyName(companyName));
+  const senderName = escapeHtml((sender?.name && sender.name.trim()) || DEFAULT_SENDER.name!);
+  const senderEmail = escapeHtml((sender?.email && sender.email.trim()) || DEFAULT_SENDER.email!);
+  const senderPhone = escapeHtml((sender?.phone && sender.phone.trim()) || DEFAULT_SENDER.phone!);
+  const cleanTel = ((sender?.phone && sender.phone.trim()) || DEFAULT_SENDER.phone!).replace(/[^0-9+]/g, '');
 
   if (templateType === 'cold') {
     return `<!DOCTYPE html>
@@ -176,7 +283,7 @@ export function buildEmailHtml(
 </head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14.5px; line-height: 1.6; color: #1e293b; margin: 0; padding: 0; background-color: #ffffff;">
   <div style="max-width: 600px; padding: 12px 0;">
-    <p style="margin: 0 0 14px 0;">Dear ${contact} Ji,</p>
+    <p style="margin: 0 0 14px 0;">Dear ${greeting},</p>
     
     <p style="margin: 0 0 14px 0;">I’m <strong>${senderName}</strong> from <strong>KRGONE</strong>. I came across <strong>${company}</strong> and wanted to introduce KRGONE and explore whether we could be of value to your business.</p>
     
@@ -204,7 +311,7 @@ export function buildEmailHtml(
       <p style="margin: 0 0 2px 0; font-weight: bold; color: #0f172a;">${senderName}</p>
       <p style="margin: 0 0 2px 0; font-weight: 600; color: #475569;">KRGONE</p>
       <p style="margin: 0 0 8px 0; font-style: italic; color: #64748b;">Turning Knowledge into Business Growth</p>
-      <p style="margin: 0 0 3px 0;">📞 <a href="tel:${senderPhone.replace(/[^0-9+]/g, '')}" style="color: #334155; text-decoration: none;">${senderPhone}</a></p>
+      <p style="margin: 0 0 3px 0;">📞 <a href="tel:${cleanTel}" style="color: #334155; text-decoration: none;">${senderPhone}</a></p>
       <p style="margin: 0 0 3px 0;">🌐 <a href="https://www.krgone.com" target="_blank" style="color: #2563eb; text-decoration: none;">www.krgone.com</a></p>
       <p style="margin: 0 0 0 0;">✉ <a href="mailto:${senderEmail}" style="color: #334155; text-decoration: none;">${senderEmail}</a></p>
     </div>
@@ -222,7 +329,7 @@ export function buildEmailHtml(
 </head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14.5px; line-height: 1.6; color: #1e293b; margin: 0; padding: 0; background-color: #ffffff;">
   <div style="max-width: 600px; padding: 12px 0;">
-    <p style="margin: 0 0 14px 0;">Dear ${contact} Ji,</p>
+    <p style="margin: 0 0 14px 0;">Dear ${greeting},</p>
     
     <p style="margin: 0 0 14px 0;">I wanted to briefly follow up on my earlier email regarding KRGONE.</p>
     
@@ -251,7 +358,7 @@ export function buildEmailHtml(
       <p style="margin: 0 0 2px 0; font-weight: bold; color: #0f172a;">${senderName}</p>
       <p style="margin: 0 0 2px 0; font-weight: 600; color: #475569;">KRGONE</p>
       <p style="margin: 0 0 8px 0; font-style: italic; color: #64748b;">Turning Knowledge into Business Growth</p>
-      <p style="margin: 0 0 3px 0;">📞 <a href="tel:${senderPhone.replace(/[^0-9+]/g, '')}" style="color: #334155; text-decoration: none;">${senderPhone}</a></p>
+      <p style="margin: 0 0 3px 0;">📞 <a href="tel:${cleanTel}" style="color: #334155; text-decoration: none;">${senderPhone}</a></p>
       <p style="margin: 0 0 3px 0;">🌐 <a href="https://www.krgone.com" target="_blank" style="color: #2563eb; text-decoration: none;">www.krgone.com</a></p>
       <p style="margin: 0 0 0 0;">✉ <a href="mailto:${senderEmail}" style="color: #334155; text-decoration: none;">${senderEmail}</a></p>
     </div>

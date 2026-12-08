@@ -62,18 +62,32 @@ Would you like to take the assessment?`
 };
 
 /**
+ * Checks whether a real contact person name is present (not blank, '-', or 'N/A').
+ */
+export function hasNamedContact(contactPerson?: string): boolean {
+  if (!contactPerson || typeof contactPerson !== 'string') return false;
+  let cleaned = contactPerson.trim();
+  if (!cleaned || cleaned === '-' || cleaned.toUpperCase() === 'N/A') return false;
+  if (cleaned.includes('/')) cleaned = cleaned.split('/')[0].trim();
+  else if (cleaned.includes(',')) cleaned = cleaned.split(',')[0].trim();
+  else if (cleaned.includes('&')) cleaned = cleaned.split('&')[0].trim();
+  cleaned = cleaned.replace(/\s+[jJ]i$/i, '').trim();
+  return Boolean(cleaned);
+}
+
+/**
  * Extracts and cleans the contact person's name.
  * Handles multiple names (e.g. "Siddharth Mehta / Manoj Ghandhi"), removes titles,
- * and strips any pre-existing "Ji" so we don't end up with "Rajesh Ji Ji".
+ * strips any pre-existing "Ji", and falls back to "Sir" when missing.
  */
 export function cleanContactName(contactPerson?: string): string {
   if (!contactPerson || typeof contactPerson !== 'string') {
-    return 'Sir/Madam';
+    return 'Sir';
   }
 
   let cleaned = contactPerson.trim();
   if (!cleaned || cleaned === '-' || cleaned.toUpperCase() === 'N/A') {
-    return 'Sir/Madam';
+    return 'Sir';
   }
 
   // If multiple contact persons separated by / or , or &, take the primary contact
@@ -90,10 +104,19 @@ export function cleanContactName(contactPerson?: string): string {
 
   // If still empty after stripping
   if (!cleaned) {
-    return 'Sir/Madam';
+    return 'Sir';
   }
 
   return cleaned;
+}
+
+/**
+ * Formats greeting name cleanly:
+ * - Named contact -> "Rajesh Ji"
+ * - Missing contact -> "Sir" (never "Sir/Madam Ji" or "Sir Ji")
+ */
+export function formatContactGreeting(contactPerson?: string): string {
+  return hasNamedContact(contactPerson) ? `${cleanContactName(contactPerson)} Ji` : 'Sir';
 }
 
 /**
@@ -166,31 +189,144 @@ export function getAssignedWhatsAppTemplate(status?: string): 'cold' | 'followup
   return 'followup';
 }
 
+export interface OutreachTemplateVars {
+  contactPerson?: string;
+  companyName?: string;
+  industry?: string;
+  city?: string;
+  senderName?: string;
+  senderEmail?: string;
+  senderPhone?: string;
+}
+
 /**
- * Generates personalized message text for the given template.
+ * Applies dynamic placeholders cleanly to any WhatsApp or Email template.
+ * Handles "{ContactName} Ji" / "*{ContactName}* Ji" gracefully when contactPerson is missing -> "Sir" / "*Sir*".
+ */
+export function applyOutreachPlaceholders(
+  rawTemplate: string,
+  vars: OutreachTemplateVars
+): string {
+  const named = hasNamedContact(vars.contactPerson);
+  const name = cleanContactName(vars.contactPerson);
+  const company = cleanCompanyName(vars.companyName);
+  const industry = (vars.industry && vars.industry.trim() && vars.industry.trim() !== '-')
+    ? vars.industry.trim()
+    : 'your industry';
+  const city = (vars.city && vars.city.trim() && vars.city.trim() !== '-')
+    ? vars.city.trim()
+    : 'your city';
+
+  let result = rawTemplate;
+
+  // Replace "*{ContactName}* Ji" or "{ContactName} Ji" intelligently
+  result = result.replace(/\*\s*{ContactName}\s*\*\s+Ji/gi, named ? `*${name}* Ji` : `*Sir*`);
+  result = result.replace(/\*\s*\[\s*\*?\s*Contact\s*Name\s*\*?\s*\]\s*\*\s+Ji/gi, named ? `*${name}* Ji` : `*Sir*`);
+  result = result.replace(/{ContactName}\s+Ji/gi, named ? `${name} Ji` : 'Sir');
+  result = result.replace(/\[\s*\*?\s*Contact\s*Name\s*\*?\s*\]\s+Ji/gi, named ? `${name} Ji` : 'Sir');
+
+  // Replace remaining placeholders
+  result = result
+    .replace(/{ContactName}/gi, name)
+    .replace(/\[\s*\*?\s*Contact\s*Name\s*\*?\s*\]/gi, name)
+    .replace(/{CompanyName}/gi, company)
+    .replace(/\[\s*\*?\s*Company\s*Name\s*\*?\s*\]/gi, company)
+    .replace(/{Industry}/gi, industry)
+    .replace(/{City}/gi, city);
+
+  if (vars.senderName) result = result.replace(/{SenderName}/gi, vars.senderName);
+  if (vars.senderEmail) result = result.replace(/{SenderEmail}/gi, vars.senderEmail);
+  if (vars.senderPhone) result = result.replace(/{SenderPhone}/gi, vars.senderPhone);
+
+  return result;
+}
+
+/**
+ * Generates personalized message text for the given fixed template.
  */
 export function buildWhatsAppMessage(
   templateType: 'cold' | 'followup',
   contactPerson?: string,
-  companyName?: string
+  companyName?: string,
+  extraVars?: Partial<OutreachTemplateVars>
 ): string {
   const templateConfig = WHATSAPP_TEMPLATES[templateType] || WHATSAPP_TEMPLATES.cold;
-  const name = cleanContactName(contactPerson);
-  const company = cleanCompanyName(companyName);
-
-  return templateConfig.template
-    .replace(/{ContactName}/gi, name)
-    .replace(/\[\s*\*?\s*Contact\s*Name\s*\*?\s*\]/gi, name)
-    .replace(/{CompanyName}/gi, company)
-    .replace(/\[\s*\*?\s*Company\s*Name\s*\*?\s*\]/gi, company);
+  return applyOutreachPlaceholders(templateConfig.template, {
+    contactPerson,
+    companyName,
+    ...extraVars
+  });
 }
 
 /**
- * Generates direct wa.me link with URL-encoded message text.
+ * Generates personalized message text for a custom draft or category preset.
  */
-export function buildWhatsAppUrl(cleanedPhone: string, message: string): string {
+export function buildCustomWhatsAppMessage(
+  customTemplate: string,
+  vars: OutreachTemplateVars
+): string {
+  return applyOutreachPlaceholders(customTemplate, vars);
+}
+
+export type WhatsAppLaunchMode = 'web' | 'app';
+
+const WA_LAUNCH_MODE_KEY = 'krg_wa_launch_mode';
+
+export function isMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+}
+
+export function getPreferredWhatsAppMode(): WhatsAppLaunchMode {
+  if (isMobileDevice()) return 'app';
+  try {
+    const saved = localStorage.getItem(WA_LAUNCH_MODE_KEY);
+    if (saved === 'app' || saved === 'web') return saved;
+  } catch {
+    // ignore storage access issues
+  }
+  return 'web';
+}
+
+export function setPreferredWhatsAppMode(mode: WhatsAppLaunchMode): void {
+  try {
+    localStorage.setItem(WA_LAUNCH_MODE_KEY, mode);
+  } catch {
+    // ignore storage access issues
+  }
+}
+
+/**
+ * Normalizes line endings and cleans stray replacement chars before WhatsApp URL encoding.
+ */
+export function normalizeWhatsAppMessage(message: string): string {
+  return (message || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\uFFFD/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim();
+}
+
+/**
+ * Generates direct WhatsApp link with URL-encoded message text.
+ * Uses web.whatsapp.com/send on desktop by default so line breaks (\n), *bold*,
+ * and Unicode emojis are preserved (wa.me & Windows whatsapp:// strip newlines and mangle 4-byte emojis).
+ * Uses api.whatsapp.com/send on mobile or when 'app' mode is explicitly chosen.
+ */
+export function buildWhatsAppUrl(
+  cleanedPhone: string,
+  message: string,
+  mode?: WhatsAppLaunchMode
+): string {
   if (!cleanedPhone) return '#';
-  return `https://wa.me/${cleanedPhone}?text=${encodeURIComponent(message)}`;
+  const normalized = normalizeWhatsAppMessage(message);
+  const effectiveMode = mode || getPreferredWhatsAppMode();
+  const baseUrl =
+    effectiveMode === 'web'
+      ? 'https://web.whatsapp.com/send'
+      : 'https://api.whatsapp.com/send';
+  return `${baseUrl}?phone=${cleanedPhone}&text=${encodeURIComponent(normalized)}`;
 }
 
 /**

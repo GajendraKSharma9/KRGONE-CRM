@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { KPI, SalesTarget, AchievementEntry, TeamReview } from '../types';
+import { DEMO_ORG_ID, DEMO_STORAGE_KEYS, isDemoSession } from './demoService';
 
 const KPIS_COL = 'kpis';
 const TARGETS_COL = 'sales_targets';
@@ -22,19 +23,28 @@ const LOCAL_TARGETS_KEY = 'krg_targets_store';
 const LOCAL_ACHIEVEMENTS_KEY = 'krg_achievements_store';
 const LOCAL_REVIEWS_KEY = 'krg_reviews_store';
 
+function resolveKey(normalKey: string, organizationId?: string): string {
+  if (!isDemoSession() && organizationId !== DEMO_ORG_ID) return normalKey;
+  if (normalKey === LOCAL_KPIS_KEY) return DEMO_STORAGE_KEYS.kpis;
+  if (normalKey === LOCAL_TARGETS_KEY) return DEMO_STORAGE_KEYS.targets;
+  if (normalKey === LOCAL_ACHIEVEMENTS_KEY) return DEMO_STORAGE_KEYS.achievements;
+  if (normalKey === LOCAL_REVIEWS_KEY) return DEMO_STORAGE_KEYS.reviews;
+  return normalKey;
+}
+
 // Helper local-storage getters/setters
-function getLocalItems<T>(key: string): T[] {
+function getLocalItems<T>(key: string, organizationId?: string): T[] {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = localStorage.getItem(resolveKey(key, organizationId));
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
   }
 }
 
-function saveLocalItems<T>(key: string, items: T[]): void {
+function saveLocalItems<T>(key: string, items: T[], organizationId?: string): void {
   try {
-    localStorage.setItem(key, JSON.stringify(items));
+    localStorage.setItem(resolveKey(key, organizationId), JSON.stringify(items));
   } catch (e) {
     console.warn(`Failed to save ${key} to localStorage:`, e);
   }
@@ -53,6 +63,9 @@ export const performanceService = {
   // ==========================================
   async getKPIs(organizationId: string): Promise<KPI[]> {
     if (!organizationId) return [];
+    if (isDemoSession() || organizationId === DEMO_ORG_ID) {
+      return getLocalItems<KPI>(LOCAL_KPIS_KEY, DEMO_ORG_ID).filter(k => k.organizationId === DEMO_ORG_ID);
+    }
     let firestoreList: KPI[] = [];
 
     try {
@@ -139,10 +152,12 @@ export const performanceService = {
   },
 
   async addKPI(organizationId: string, name: string, unit: 'Currency' | 'Number' | 'Percentage' | 'Units' | 'Custom'): Promise<KPI> {
-    const id = `kpi_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const demo = isDemoSession() || organizationId === DEMO_ORG_ID;
+    const orgId = demo ? DEMO_ORG_ID : organizationId;
+    const id = `${demo ? 'demo_kpi' : 'kpi'}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date().toISOString();
     const payload = {
-      organizationId,
+      organizationId: orgId,
       name: name.trim(),
       unit,
       kpiType: 'custom' as const,
@@ -150,25 +165,29 @@ export const performanceService = {
       createdAt: now
     };
 
-    try {
-      await setDoc(doc(db, KPIS_COL, id), payload);
-    } catch (err) {
-      console.warn('Firestore addKPI failed:', err);
+    if (!demo) {
+      try {
+        await setDoc(doc(db, KPIS_COL, id), payload);
+      } catch (err) {
+        console.warn('Firestore addKPI failed:', err);
+      }
     }
 
     const newKpi: KPI = { id, ...payload };
-    const local = getLocalItems<KPI>(LOCAL_KPIS_KEY);
+    const local = getLocalItems<KPI>(LOCAL_KPIS_KEY, orgId);
     local.push(newKpi);
-    saveLocalItems(LOCAL_KPIS_KEY, local);
+    saveLocalItems(LOCAL_KPIS_KEY, local, orgId);
     return newKpi;
   },
 
   async updateKPI(kpiId: string, data: Partial<Omit<KPI, 'id' | 'organizationId' | 'createdAt'>>): Promise<void> {
-    try {
-      const docRef = doc(db, KPIS_COL, kpiId);
-      await updateDoc(docRef, data);
-    } catch (err) {
-      console.warn('Firestore updateKPI failed:', err);
+    if (!isDemoSession()) {
+      try {
+        const docRef = doc(db, KPIS_COL, kpiId);
+        await updateDoc(docRef, data);
+      } catch (err) {
+        console.warn('Firestore updateKPI failed:', err);
+      }
     }
 
     const local = getLocalItems<KPI>(LOCAL_KPIS_KEY);
@@ -177,11 +196,13 @@ export const performanceService = {
   },
 
   async deleteKPI(kpiId: string): Promise<void> {
-    try {
-      const docRef = doc(db, KPIS_COL, kpiId);
-      await deleteDoc(docRef);
-    } catch (err) {
-      console.warn('Firestore deleteKPI failed:', err);
+    if (!isDemoSession()) {
+      try {
+        const docRef = doc(db, KPIS_COL, kpiId);
+        await deleteDoc(docRef);
+      } catch (err) {
+        console.warn('Firestore deleteKPI failed:', err);
+      }
     }
 
     const local = getLocalItems<KPI>(LOCAL_KPIS_KEY);
@@ -194,6 +215,10 @@ export const performanceService = {
   // ==========================================
   async getTargets(organizationId: string, period?: string): Promise<SalesTarget[]> {
     if (!organizationId) return [];
+    if (isDemoSession() || organizationId === DEMO_ORG_ID) {
+      return getLocalItems<SalesTarget>(LOCAL_TARGETS_KEY, DEMO_ORG_ID)
+        .filter(t => t.organizationId === DEMO_ORG_ID && (!period || t.period === period));
+    }
     let firestoreList: SalesTarget[] = [];
 
     try {
@@ -263,10 +288,12 @@ export const performanceService = {
     targetValue: number,
     managerComment?: string
   ): Promise<SalesTarget> {
-    const id = `target_${salespersonUid}_${kpiId}_${period}`;
+    const demo = isDemoSession() || organizationId === DEMO_ORG_ID;
+    const orgId = demo ? DEMO_ORG_ID : organizationId;
+    const id = `${demo ? 'demo_target' : 'target'}_${salespersonUid}_${kpiId}_${period}`;
     const now = new Date().toISOString();
     const payload = {
-      organizationId,
+      organizationId: orgId,
       salespersonUid,
       salespersonName,
       kpiId,
@@ -277,26 +304,30 @@ export const performanceService = {
       createdAt: now
     };
 
-    try {
-      await setDoc(doc(db, TARGETS_COL, id), payload);
-    } catch (err) {
-      console.warn('Firestore setTarget failed:', err);
+    if (!demo) {
+      try {
+        await setDoc(doc(db, TARGETS_COL, id), payload);
+      } catch (err) {
+        console.warn('Firestore setTarget failed:', err);
+      }
     }
 
     const newTarget: SalesTarget = { id, ...payload };
-    const local = getLocalItems<SalesTarget>(LOCAL_TARGETS_KEY);
+    const local = getLocalItems<SalesTarget>(LOCAL_TARGETS_KEY, orgId);
     const filtered = local.filter(t => t.id !== id);
     filtered.push(newTarget);
-    saveLocalItems(LOCAL_TARGETS_KEY, filtered);
+    saveLocalItems(LOCAL_TARGETS_KEY, filtered, orgId);
     return newTarget;
   },
 
   async updateTargetComment(targetId: string, comment: string): Promise<void> {
-    try {
-      const docRef = doc(db, TARGETS_COL, targetId);
-      await updateDoc(docRef, { managerComment: comment });
-    } catch (err) {
-      console.warn('Firestore updateTargetComment failed:', err);
+    if (!isDemoSession()) {
+      try {
+        const docRef = doc(db, TARGETS_COL, targetId);
+        await updateDoc(docRef, { managerComment: comment });
+      } catch (err) {
+        console.warn('Firestore updateTargetComment failed:', err);
+      }
     }
 
     const local = getLocalItems<SalesTarget>(LOCAL_TARGETS_KEY);
@@ -326,10 +357,12 @@ export const performanceService = {
   },
 
   async deleteTarget(targetId: string): Promise<void> {
-    try {
-      await deleteDoc(doc(db, TARGETS_COL, targetId));
-    } catch (err) {
-      console.warn('Firestore deleteTarget failed:', err);
+    if (!isDemoSession()) {
+      try {
+        await deleteDoc(doc(db, TARGETS_COL, targetId));
+      } catch (err) {
+        console.warn('Firestore deleteTarget failed:', err);
+      }
     }
 
     const local = getLocalItems<SalesTarget>(LOCAL_TARGETS_KEY);
@@ -342,6 +375,10 @@ export const performanceService = {
   // ==========================================
   async getAchievements(organizationId: string): Promise<AchievementEntry[]> {
     if (!organizationId) return [];
+    if (isDemoSession() || organizationId === DEMO_ORG_ID) {
+      return getLocalItems<AchievementEntry>(LOCAL_ACHIEVEMENTS_KEY, DEMO_ORG_ID)
+        .filter(a => a.organizationId === DEMO_ORG_ID);
+    }
     let firestoreList: AchievementEntry[] = [];
 
     try {
@@ -414,10 +451,12 @@ export const performanceService = {
     supportingReference?: string,
     notes?: string
   ): Promise<AchievementEntry> {
-    const id = `ach_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const demo = isDemoSession() || organizationId === DEMO_ORG_ID;
+    const orgId = demo ? DEMO_ORG_ID : organizationId;
+    const id = `${demo ? 'demo_ach' : 'ach'}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date().toISOString();
     const payload = {
-      organizationId,
+      organizationId: orgId,
       salespersonUid,
       salespersonName,
       kpiId,
@@ -431,16 +470,18 @@ export const performanceService = {
       createdAt: now
     };
 
-    try {
-      await setDoc(doc(db, ACHIEVEMENTS_COL, id), payload);
-    } catch (err) {
-      console.warn('Firestore addAchievement failed:', err);
+    if (!demo) {
+      try {
+        await setDoc(doc(db, ACHIEVEMENTS_COL, id), payload);
+      } catch (err) {
+        console.warn('Firestore addAchievement failed:', err);
+      }
     }
 
     const newEntry: AchievementEntry = { id, ...payload };
-    const local = getLocalItems<AchievementEntry>(LOCAL_ACHIEVEMENTS_KEY);
+    const local = getLocalItems<AchievementEntry>(LOCAL_ACHIEVEMENTS_KEY, orgId);
     local.push(newEntry);
-    saveLocalItems(LOCAL_ACHIEVEMENTS_KEY, local);
+    saveLocalItems(LOCAL_ACHIEVEMENTS_KEY, local, orgId);
     return newEntry;
   },
 
@@ -449,12 +490,14 @@ export const performanceService = {
     periodMonth: string,
     achievementsList: { salespersonUid: string; salespersonName: string; kpiId: string; kpiName: string; value: number }[]
   ): Promise<AchievementEntry[]> {
+    const demo = isDemoSession() || organizationId === DEMO_ORG_ID;
+    const orgId = demo ? DEMO_ORG_ID : organizationId;
     // 1. Fetch current achievements list
-    const currentList = await this.getAchievements(organizationId);
+    const currentList = await this.getAchievements(orgId);
     
     // Filter only those in the same period month (first 7 chars match YYYY-MM)
     const existingPeriodLogs = currentList.filter(a =>
-      a.organizationId === organizationId &&
+      a.organizationId === orgId &&
       (a.date || '').substring(0, 7) === periodMonth
     );
 
@@ -480,13 +523,13 @@ export const performanceService = {
 
         // Insert new consolidated actual entry if > 0
         if (item.value > 0) {
-          const id = `ach_${item.salespersonUid}_${item.kpiId}_${periodMonth.replace('-', '_')}`;
+          const id = `${demo ? 'demo_ach' : 'ach'}_${item.salespersonUid}_${item.kpiId}_${periodMonth.replace('-', '_')}`;
           const now = new Date().toISOString();
           const todayStr = now.split('T')[0];
           const dateToUse = todayStr.substring(0, 7) === periodMonth ? todayStr : `${periodMonth}-01`;
 
           const payload = {
-            organizationId,
+            organizationId: orgId,
             salespersonUid: item.salespersonUid,
             salespersonName: item.salespersonName,
             kpiId: item.kpiId,
@@ -500,10 +543,12 @@ export const performanceService = {
             createdAt: now
           };
 
-          try {
-            await setDoc(doc(db, ACHIEVEMENTS_COL, id), payload);
-          } catch (e) {
-            console.warn(`Firestore saveBulkAchievements setDoc failed:`, e);
+          if (!demo) {
+            try {
+              await setDoc(doc(db, ACHIEVEMENTS_COL, id), payload);
+            } catch (e) {
+              console.warn(`Firestore saveBulkAchievements setDoc failed:`, e);
+            }
           }
 
           newSavedEntries.push({ id, ...payload });
@@ -515,16 +560,18 @@ export const performanceService = {
     }
 
     // Process actual database deletions
-    for (const delId of idsToDelete) {
-      try {
-        await deleteDoc(doc(db, ACHIEVEMENTS_COL, delId));
-      } catch (e) {
-        console.warn(`Firestore saveBulkAchievements deleteDoc failed:`, e);
+    if (!demo) {
+      for (const delId of idsToDelete) {
+        try {
+          await deleteDoc(doc(db, ACHIEVEMENTS_COL, delId));
+        } catch (e) {
+          console.warn(`Firestore saveBulkAchievements deleteDoc failed:`, e);
+        }
       }
     }
 
     // Refresh local storage array of all achievements
-    const allList = getLocalItems<AchievementEntry>(LOCAL_ACHIEVEMENTS_KEY);
+    const allList = getLocalItems<AchievementEntry>(LOCAL_ACHIEVEMENTS_KEY, orgId);
     // Remove deleted ones
     let updatedLocal = allList.filter(a => !idsToDelete.includes(a.id || ''));
     // Overwrite/insert new saved entries
@@ -533,15 +580,17 @@ export const performanceService = {
       updatedLocal.push(entry);
     });
 
-    saveLocalItems(LOCAL_ACHIEVEMENTS_KEY, updatedLocal);
+    saveLocalItems(LOCAL_ACHIEVEMENTS_KEY, updatedLocal, orgId);
     return updatedLocal;
   },
 
   async deleteAchievement(achievementId: string): Promise<void> {
-    try {
-      await deleteDoc(doc(db, ACHIEVEMENTS_COL, achievementId));
-    } catch (err) {
-      console.warn('Firestore deleteAchievement failed:', err);
+    if (!isDemoSession()) {
+      try {
+        await deleteDoc(doc(db, ACHIEVEMENTS_COL, achievementId));
+      } catch (err) {
+        console.warn('Firestore deleteAchievement failed:', err);
+      }
     }
 
     const local = getLocalItems<AchievementEntry>(LOCAL_ACHIEVEMENTS_KEY);
@@ -554,6 +603,10 @@ export const performanceService = {
   // ==========================================
   async getTeamReviews(organizationId: string): Promise<TeamReview[]> {
     if (!organizationId) return [];
+    if (isDemoSession() || organizationId === DEMO_ORG_ID) {
+      return getLocalItems<TeamReview>(LOCAL_REVIEWS_KEY, DEMO_ORG_ID)
+        .filter(r => r.organizationId === DEMO_ORG_ID);
+    }
     let firestoreList: TeamReview[] = [];
 
     try {
@@ -624,15 +677,17 @@ export const performanceService = {
     organizationId: string,
     reviewData: Omit<TeamReview, 'organizationId' | 'createdAt' | 'updatedAt'> & { id?: string }
   ): Promise<TeamReview> {
-    const id = reviewData.id || `rev_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const demo = isDemoSession() || organizationId === DEMO_ORG_ID;
+    const orgId = demo ? DEMO_ORG_ID : organizationId;
+    const id = reviewData.id || `${demo ? 'demo_rev' : 'rev'}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date().toISOString();
     
-    const local = getLocalItems<TeamReview>(LOCAL_REVIEWS_KEY);
+    const local = getLocalItems<TeamReview>(LOCAL_REVIEWS_KEY, orgId);
     const existing = local.find(r => r.id === id);
     const createdAt = existing ? existing.createdAt : now;
     
     const payload = {
-      organizationId,
+      organizationId: orgId,
       salespersonUid: reviewData.salespersonUid,
       salespersonName: reviewData.salespersonName,
       kpiId: reviewData.kpiId,
@@ -653,16 +708,18 @@ export const performanceService = {
       updatedAt: now
     };
 
-    try {
-      await setDoc(doc(db, REVIEWS_COL, id), payload);
-    } catch (err) {
-      console.warn('Firestore saveTeamReview failed:', err);
+    if (!demo) {
+      try {
+        await setDoc(doc(db, REVIEWS_COL, id), payload);
+      } catch (err) {
+        console.warn('Firestore saveTeamReview failed:', err);
+      }
     }
 
     const savedReview: TeamReview = { id, ...payload };
     const filtered = local.filter(r => r.id !== id);
     filtered.push(savedReview);
-    saveLocalItems(LOCAL_REVIEWS_KEY, filtered);
+    saveLocalItems(LOCAL_REVIEWS_KEY, filtered, orgId);
     return savedReview;
   }
 };

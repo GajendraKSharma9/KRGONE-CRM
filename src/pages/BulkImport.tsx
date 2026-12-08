@@ -12,10 +12,12 @@ import {
   FileCheck,
   Info,
   Camera,
-  Sparkles
+  Sparkles,
+  FolderTree
 } from 'lucide-react';
-import { UserProfile, Business, ImportValidationResult } from '../types';
+import { UserProfile, Business, ImportValidationResult, ContactCategory } from '../types';
 import { businessService } from '../services/businessService';
+import { categoryService, buildMergedCategories } from '../services/categoryService';
 import { SmartCaptureModal } from '../components/SmartCaptureModal';
 import { ExtractedLeadRecord } from '../services/aiExtractService';
 
@@ -40,8 +42,15 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
     mobile: '',
     email: '',
     industry: '',
+    subCategory: '',
     status: ''
   });
+
+  // Two-Level Batch Default Category / Sub-Category
+  const [storedCategories, setStoredCategories] = useState<ContactCategory[]>([]);
+  const [defaultCategory, setDefaultCategory] = useState<string>('');
+  const [defaultSubCategory, setDefaultSubCategory] = useState<string>('');
+  const [overrideMappedCategories, setOverrideMappedCategories] = useState<boolean>(false);
 
   // Smart Capture Modal State
   const [isSmartCaptureOpen, setIsSmartCaptureOpen] = useState(false);
@@ -60,22 +69,41 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
   const [progress, setProgress] = useState({ current: 0, total: 0, currentCompany: '' });
   const [finalResult, setFinalResult] = useState<{ success: boolean; count: number; error?: string } | null>(null);
 
-  // Load existing businesses to perform client-side duplicate detection
+  // Load existing businesses & categories to perform duplicate detection and taxonomy assignment
   useEffect(() => {
     async function loadExisting() {
       if (!user.organizationId) return;
       try {
         setLoadingExisting(true);
-        const data = await businessService.getBusinesses(user.organizationId);
+        const [data, cats] = await Promise.all([
+          businessService.getBusinesses(user.organizationId),
+          categoryService.getCategories(user.organizationId)
+        ]);
         setExistingBusinesses(data);
+        setStoredCategories(cats);
       } catch (err) {
-        console.error('Error loading existing businesses:', err);
+        console.error('Error loading existing businesses/categories:', err);
       } finally {
         setLoadingExisting(false);
       }
     }
     loadExisting();
   }, [user.organizationId]);
+
+  const categories = React.useMemo(() => {
+    return buildMergedCategories(
+      storedCategories,
+      existingBusinesses,
+      user.organizationId || 'org_default',
+      user.uid || 'user'
+    );
+  }, [storedCategories, existingBusinesses, user.organizationId, user.uid]);
+
+  const defaultSubOptions = React.useMemo(() => {
+    if (!defaultCategory) return [];
+    const found = categories.find((c) => c.name.toLowerCase() === defaultCategory.toLowerCase());
+    return found?.subCategories || [];
+  }, [categories, defaultCategory]);
 
   // Handle File Selection
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -128,7 +156,8 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       contactPerson: findBestHeader(detectedHeaders, ['contact', 'person', 'contact person', 'name', 'contact name']),
       mobile: findBestHeader(detectedHeaders, ['mobile', 'phone', 'mobile number', 'phone number', 'contact number', 'cell']),
       email: findBestHeader(detectedHeaders, ['email', 'email address', 'mail']),
-      industry: findBestHeader(detectedHeaders, ['industry', 'sector', 'category', 'domain']),
+      industry: findBestHeader(detectedHeaders, ['category', 'industry', 'sector', 'domain']),
+      subCategory: findBestHeader(detectedHeaders, ['sub category', 'subcategory', 'sub-category', 'segment', 'type', 'specialization']),
       status: findBestHeader(detectedHeaders, ['status', 'stage', 'lead status'])
     };
 
@@ -171,6 +200,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
     const mobileIdx = headers.indexOf(columnMapping.mobile);
     const emailIdx = headers.indexOf(columnMapping.email);
     const industryIdx = headers.indexOf(columnMapping.industry);
+    const subCategoryIdx = headers.indexOf(columnMapping.subCategory);
     const statusIdx = headers.indexOf(columnMapping.status);
 
     // Existing DB signatures
@@ -192,7 +222,18 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       const rawContact = contactIdx >= 0 ? String(row[contactIdx] || '').trim() : '';
       const rawMobile = mobileIdx >= 0 ? String(row[mobileIdx] || '').trim() : '';
       const rawEmail = emailIdx >= 0 ? String(row[emailIdx] || '').trim() : '';
-      const rawIndustry = industryIdx >= 0 ? String(row[industryIdx] || '').trim() : 'General';
+      const mappedIndustry = industryIdx >= 0 ? String(row[industryIdx] || '').trim() : '';
+      const mappedSub = subCategoryIdx >= 0 ? String(row[subCategoryIdx] || '').trim() : '';
+
+      const rawIndustry =
+        overrideMappedCategories && defaultCategory
+          ? defaultCategory
+          : mappedIndustry || defaultCategory || 'General';
+      const rawSubCategory =
+        overrideMappedCategories && defaultCategory
+          ? defaultSubCategory
+          : mappedSub || defaultSubCategory || '';
+
       let rawStatus = statusIdx >= 0 ? String(row[statusIdx] || '').trim() : 'New';
 
       // Normalize status
@@ -216,6 +257,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
         mobile: rawMobile,
         email: rawEmail,
         industry: rawIndustry || 'General',
+        subCategory: rawSubCategory,
         status: rawStatus as any,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -266,6 +308,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       mobile: 'Mobile Number',
       email: 'Email',
       industry: 'Industry',
+      subCategory: '',
       status: 'Status'
     };
     setColumnMapping(mapping);
@@ -587,13 +630,25 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Industry</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Category (Level 1 / Industry)</label>
               <select
                 value={columnMapping.industry}
                 onChange={(e) => setColumnMapping({ ...columnMapping, industry: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
               >
-                <option value="">-- None / Select Header --</option>
+                <option value="">-- None / Use Default Below --</option>
+                {headers.map(h => <option key={h} value={h}>{h}</option>)}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Sub-Category (Level 2)</label>
+              <select
+                value={columnMapping.subCategory}
+                onChange={(e) => setColumnMapping({ ...columnMapping, subCategory: e.target.value })}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+              >
+                <option value="">-- None / Use Default Below --</option>
                 {headers.map(h => <option key={h} value={h}>{h}</option>)}
               </select>
             </div>
@@ -608,6 +663,67 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
                 <option value="">-- None / Select Header --</option>
                 {headers.map(h => <option key={h} value={h}>{h}</option>)}
               </select>
+            </div>
+          </div>
+
+          {/* Default / Batch Category & Sub-Category Assignment */}
+          <div className="p-4 bg-indigo-50/50 border border-indigo-200/80 rounded-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <FolderTree className="w-4 h-4 text-indigo-600" />
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-800">
+                    Batch Category & Sub-Category Assignment (Optional)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Great when uploading a single-sector list (e.g. Used Car Dealers, Hospitals, Schools) without Category columns.
+                  </p>
+                </div>
+              </div>
+              {defaultCategory && (
+                <label className="inline-flex items-center space-x-1.5 text-[11px] font-semibold text-indigo-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={overrideMappedCategories}
+                    onChange={(e) => setOverrideMappedCategories(e.target.checked)}
+                    className="rounded border-indigo-300 text-indigo-600"
+                  />
+                  <span>Override spreadsheet category column</span>
+                </label>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Level 1 Category</label>
+                <select
+                  value={defaultCategory}
+                  onChange={(e) => {
+                    setDefaultCategory(e.target.value);
+                    setDefaultSubCategory('');
+                  }}
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
+                >
+                  <option value="">-- Use Spreadsheet or General --</option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.name}>{cat.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Level 2 Sub-Category</label>
+                <select
+                  value={defaultSubCategory}
+                  onChange={(e) => setDefaultSubCategory(e.target.value)}
+                  disabled={!defaultCategory}
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 disabled:opacity-50"
+                >
+                  <option value="">-- None / General in {defaultCategory || 'Category'} --</option>
+                  {defaultSubOptions.map((sub) => (
+                    <option key={sub} value={sub}>{sub}</option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -715,6 +831,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
                       <th className="px-4 py-2">Contact</th>
                       <th className="px-4 py-2">Mobile</th>
                       <th className="px-4 py-2">Email</th>
+                      <th className="px-4 py-2">Category / Sub-Category</th>
                       <th className="px-4 py-2">Status</th>
                     </tr>
                   </thead>
@@ -725,6 +842,12 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
                         <td className="px-4 py-2 text-slate-600">{item.contactPerson || '-'}</td>
                         <td className="px-4 py-2 font-mono text-slate-600">{item.mobile || '-'}</td>
                         <td className="px-4 py-2 text-slate-600">{item.email || '-'}</td>
+                        <td className="px-4 py-2 text-slate-700">
+                          <span className="font-semibold">{item.industry || 'General'}</span>
+                          {item.subCategory && (
+                            <span className="text-indigo-700 font-bold ml-1">→ {item.subCategory}</span>
+                          )}
+                        </td>
                         <td className="px-4 py-2 font-semibold text-blue-600">{item.status}</td>
                       </tr>
                     ))}

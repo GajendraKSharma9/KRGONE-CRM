@@ -19,30 +19,42 @@ import {
   Globe,
   Settings as SettingsIcon,
   Shield,
-  KeyRound,
-  AlertCircle
+  AlertCircle,
+  Layers
 } from 'lucide-react';
 import {
-  cleanContactName,
   cleanCompanyName,
+  formatContactGreeting,
+  hasNamedContact,
+  cleanContactName,
   parsePhoneNumbers,
   getAssignedWhatsAppTemplate,
   buildWhatsAppMessage,
+  buildCustomWhatsAppMessage,
   buildWhatsAppUrl,
-  calculateNextFollowUpDate
+  normalizeWhatsAppMessage,
+  getPreferredWhatsAppMode,
+  setPreferredWhatsAppMode,
+  WhatsAppLaunchMode,
+  calculateNextFollowUpDate,
+  OutreachTemplateVars
 } from '../utils/whatsappTemplates';
 import {
+  EMAIL_TEMPLATES,
   getAssignedEmailTemplate,
   buildEmailSubject,
+  buildCustomEmailSubject,
   buildEmailBody,
+  buildCustomEmailBody,
   buildEmailHtml,
+  buildEmailHtmlFromBody,
   buildMailtoUrl,
   buildGmailComposeUrl,
   getHostingerWebmailUrl,
   DEFAULT_SENDER,
   EmailSenderInfo
 } from '../utils/emailTemplates';
-import { Business, Activity, UserProfile } from '../types';
+import { Business, Activity, UserProfile, ActiveOutreachDraft } from '../types';
 import { activityService } from '../services/activityService';
 import { businessService } from '../services/businessService';
 import { emailService, SmtpConfig } from '../services/emailService';
@@ -55,7 +67,12 @@ interface CommunicationQuickActionsProps {
   email?: string;
   contactPerson?: string;
   companyName?: string;
+  industry?: string;
+  city?: string;
   leadStatus?: string;
+  activeDraft?: ActiveOutreachDraft | null;
+  onUpdateActiveDraft?: (updates: Partial<ActiveOutreachDraft>) => Promise<void> | void;
+  onOpenDraftSettings?: () => void;
   onLogActivity?: () => void;
   onBusinessUpdated?: (businessId: string, updates: Partial<Business>) => void;
   onActivityLogged?: (newActivity: Activity) => void;
@@ -69,7 +86,12 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
   email,
   contactPerson,
   companyName,
+  industry,
+  city,
   leadStatus,
+  activeDraft,
+  onUpdateActiveDraft,
+  onOpenDraftSettings,
   onLogActivity,
   onBusinessUpdated,
   onActivityLogged,
@@ -81,12 +103,12 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
   
   // WhatsApp Preview Modal
   const [isWaPreviewOpen, setIsWaPreviewOpen] = useState(false);
-  const [selectedWaTemplate, setSelectedWaTemplate] = useState<'cold' | 'followup'>('cold');
+  const [selectedWaTemplate, setSelectedWaTemplate] = useState<'cold' | 'followup' | 'custom'>('cold');
   const [waPreviewText, setWaPreviewText] = useState('');
 
   // Email Action & Preview Modal
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
-  const [selectedEmailTemplate, setSelectedEmailTemplate] = useState<'cold' | 'followup'>('cold');
+  const [selectedEmailTemplate, setSelectedEmailTemplate] = useState<'cold' | 'followup' | 'custom'>('cold');
   const [emailSubject, setEmailSubject] = useState('');
   const [emailBody, setEmailBody] = useState('');
   const [isSmtpConfigOpen, setIsSmtpConfigOpen] = useState(false);
@@ -97,6 +119,8 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string>('');
+  const [savingBatchDraft, setSavingBatchDraft] = useState(false);
+  const [waLaunchMode, setWaLaunchMode] = useState<WhatsAppLaunchMode>(() => getPreferredWhatsAppMode());
 
   const waDropdownRef = useRef<HTMLDivElement>(null);
   const emailDropdownRef = useRef<HTMLDivElement>(null);
@@ -106,7 +130,13 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
   const effectiveEmail = business?.email || email || '';
   const effectiveContactPerson = business?.contactPerson || contactPerson || '';
   const effectiveCompanyName = business?.companyName || companyName || '';
+  const effectiveIndustry = business?.industry || industry || '';
+  const effectiveCity = business?.city || city || '';
   const effectiveStatus = business?.status || leadStatus || 'NEW';
+  const greetingLabel = formatContactGreeting(effectiveContactPerson);
+
+  const isCustomWaActive = Boolean(activeDraft?.useCustomWhatsapp && activeDraft.whatsappDraft?.trim());
+  const isCustomEmailActive = Boolean(activeDraft?.useCustomEmail && activeDraft.emailBodyDraft?.trim());
 
   // Sender information from logged-in user or KRGONE defaults
   const senderInfo: EmailSenderInfo = {
@@ -115,16 +145,35 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
     phone: smtpConfig?.phone || (currentUser as any)?.phone || DEFAULT_SENDER.phone
   };
 
+  const templateVars: OutreachTemplateVars = {
+    contactPerson: effectiveContactPerson,
+    companyName: effectiveCompanyName,
+    industry: effectiveIndustry,
+    city: effectiveCity,
+    senderName: senderInfo.name,
+    senderEmail: senderInfo.email,
+    senderPhone: senderInfo.phone
+  };
+
   const assignedWaType = getAssignedWhatsAppTemplate(effectiveStatus);
   const assignedEmailType = getAssignedEmailTemplate(effectiveStatus);
+  const defaultWaType: 'cold' | 'followup' | 'custom' = isCustomWaActive ? 'custom' : assignedWaType;
+  const defaultEmailType: 'cold' | 'followup' | 'custom' = isCustomEmailActive ? 'custom' : assignedEmailType;
 
   useEffect(() => {
-    setSelectedWaTemplate(getAssignedWhatsAppTemplate(effectiveStatus));
-    const eType = getAssignedEmailTemplate(effectiveStatus);
+    if (isWaPreviewOpen || isEmailModalOpen) return;
+    setSelectedWaTemplate(isCustomWaActive ? 'custom' : getAssignedWhatsAppTemplate(effectiveStatus));
+    const eType: 'cold' | 'followup' | 'custom' = isCustomEmailActive ? 'custom' : getAssignedEmailTemplate(effectiveStatus);
     setSelectedEmailTemplate(eType);
-    setEmailSubject(buildEmailSubject(eType, effectiveCompanyName));
-    setEmailBody(buildEmailBody(eType, effectiveContactPerson, effectiveCompanyName, senderInfo));
-  }, [effectiveStatus, effectiveCompanyName, effectiveContactPerson, currentUser, smtpConfig]);
+    if (eType === 'custom' && activeDraft) {
+      setEmailSubject(buildCustomEmailSubject(activeDraft.emailSubjectDraft || '', templateVars));
+      setEmailBody(buildCustomEmailBody(activeDraft.emailBodyDraft || '', templateVars, senderInfo));
+    } else {
+      const fixedType = eType === 'custom' ? 'cold' : eType;
+      setEmailSubject(buildEmailSubject(fixedType, effectiveCompanyName, templateVars));
+      setEmailBody(buildEmailBody(fixedType, effectiveContactPerson, effectiveCompanyName, senderInfo, templateVars));
+    }
+  }, [effectiveStatus, effectiveCompanyName, effectiveContactPerson, effectiveIndustry, effectiveCity, currentUser, smtpConfig, activeDraft, isWaPreviewOpen, isEmailModalOpen]);
 
   // Sync SMTP config on load
   useEffect(() => {
@@ -159,44 +208,146 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
     setTimeout(() => setCopiedType(''), 2500);
   };
 
-  const openWaPreview = (templateType: 'cold' | 'followup') => {
+  /**
+   * Re-parameterizes an edited contact-specific draft back into a reusable batch template
+   * so the next contact receives their own company/name/Sir automatically.
+   */
+  const parameterizeForBatch = (text: string): string => {
+    let parameterized = text;
+    if (hasNamedContact(effectiveContactPerson)) {
+      const cleanedName = cleanContactName(effectiveContactPerson);
+      const escapedName = cleanedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      parameterized = parameterized.replace(new RegExp(`\\*${escapedName}\\*\\s+Ji`, 'gi'), '*{ContactName}* Ji');
+      parameterized = parameterized.replace(new RegExp(`${escapedName}\\s+Ji`, 'gi'), '{ContactName} Ji');
+    } else {
+      parameterized = parameterized.replace(/\*Sir\*/gi, '*{ContactName}* Ji');
+      parameterized = parameterized.replace(/\bSir\b/g, '{ContactName} Ji');
+    }
+
+    const company = cleanCompanyName(effectiveCompanyName);
+    if (company && company !== 'your business') {
+      const escapedCompany = company.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      parameterized = parameterized.replace(new RegExp(escapedCompany, 'g'), '{CompanyName}');
+    }
+    return parameterized;
+  };
+
+  const getWaTextForType = (templateType: 'cold' | 'followup' | 'custom'): string => {
+    if (templateType === 'custom' && activeDraft?.whatsappDraft?.trim()) {
+      return buildCustomWhatsAppMessage(activeDraft.whatsappDraft, templateVars);
+    }
+    const fixedType = templateType === 'custom' ? assignedWaType : templateType;
+    return buildWhatsAppMessage(fixedType, effectiveContactPerson, effectiveCompanyName, templateVars);
+  };
+
+  const openWaPreview = (templateType: 'cold' | 'followup' | 'custom' = defaultWaType) => {
     setSelectedWaTemplate(templateType);
-    setWaPreviewText(buildWhatsAppMessage(templateType, effectiveContactPerson, effectiveCompanyName));
+    setWaPreviewText(getWaTextForType(templateType));
     setIsWaPreviewOpen(true);
     setIsWaDropdownOpen(false);
   };
 
-  const openEmailModal = (templateType: 'cold' | 'followup' = assignedEmailType) => {
+  const openEmailModal = (templateType: 'cold' | 'followup' | 'custom' = defaultEmailType) => {
     setSelectedEmailTemplate(templateType);
-    setEmailSubject(buildEmailSubject(templateType, effectiveCompanyName));
-    setEmailBody(buildEmailBody(templateType, effectiveContactPerson, effectiveCompanyName, senderInfo));
+    if (templateType === 'custom' && activeDraft?.emailBodyDraft?.trim()) {
+      setEmailSubject(buildCustomEmailSubject(activeDraft.emailSubjectDraft || EMAIL_TEMPLATES.cold.defaultSubject, templateVars));
+      setEmailBody(buildCustomEmailBody(activeDraft.emailBodyDraft, templateVars, senderInfo));
+    } else {
+      const fixedType = templateType === 'custom' ? assignedEmailType : templateType;
+      setEmailSubject(buildEmailSubject(fixedType, effectiveCompanyName, templateVars));
+      setEmailBody(buildEmailBody(fixedType, effectiveContactPerson, effectiveCompanyName, senderInfo, templateVars));
+    }
     setEmailError(null);
     setIsEmailModalOpen(true);
     setIsEmailDropdownOpen(false);
+  };
+
+  const handleApplyWaAsBatchDraft = async () => {
+    if (!onUpdateActiveDraft || !waPreviewText.trim()) return;
+    setSavingBatchDraft(true);
+    try {
+      await onUpdateActiveDraft({
+        useCustomWhatsapp: true,
+        whatsappDraft: parameterizeForBatch(waPreviewText),
+        presetName: activeDraft?.presetName && activeDraft.presetName !== 'Default KRGONE Templates'
+          ? activeDraft.presetName
+          : 'Custom WhatsApp Batch Draft'
+      });
+      setToastMessage('Batch WhatsApp draft updated for next contacts!');
+      setTimeout(() => setToastMessage(''), 3500);
+    } finally {
+      setSavingBatchDraft(false);
+    }
+  };
+
+  const handleApplyEmailAsBatchDraft = async () => {
+    if (!onUpdateActiveDraft || !emailBody.trim()) return;
+    setSavingBatchDraft(true);
+    try {
+      await onUpdateActiveDraft({
+        useCustomEmail: true,
+        emailSubjectDraft: parameterizeForBatch(emailSubject),
+        emailBodyDraft: parameterizeForBatch(emailBody),
+        presetName: activeDraft?.presetName && activeDraft.presetName !== 'Default KRGONE Templates'
+          ? activeDraft.presetName
+          : 'Custom Email Batch Draft'
+      });
+      setToastMessage('Batch Email draft updated for next contacts!');
+      setTimeout(() => setToastMessage(''), 3500);
+    } finally {
+      setSavingBatchDraft(false);
+    }
+  };
+
+  const handleChangeWaLaunchMode = (nextMode: WhatsAppLaunchMode) => {
+    setWaLaunchMode(nextMode);
+    setPreferredWhatsAppMode(nextMode);
   };
 
   /**
    * 1-Click WhatsApp Execution
    */
   const handleExecuteWhatsApp = async (
-    templateType: 'cold' | 'followup',
+    templateType: 'cold' | 'followup' | 'custom',
     targetPhone: string,
-    customText?: string
+    customText?: string,
+    overrideMode?: WhatsAppLaunchMode
   ) => {
     if (!targetPhone) return;
 
-    const message = customText || buildWhatsAppMessage(templateType, effectiveContactPerson, effectiveCompanyName);
-    const waUrl = buildWhatsAppUrl(targetPhone, message);
+    const effectiveMode = overrideMode || waLaunchMode;
+    const message = normalizeWhatsAppMessage(customText || getWaTextForType(templateType));
+    const waUrl = buildWhatsAppUrl(targetPhone, message, effectiveMode);
+
+    // Auto-copy formatted multiline message to clipboard as instant fallback if Desktop App strips newlines
+    try {
+      await navigator.clipboard?.writeText(message);
+    } catch {
+      // ignore clipboard permission issues
+    }
 
     window.open(waUrl, '_blank', 'noopener,noreferrer');
     setIsWaDropdownOpen(false);
     setIsWaPreviewOpen(false);
 
+    const waToast =
+      effectiveMode === 'web'
+        ? 'WhatsApp Web opened with formatting & line breaks!'
+        : 'WhatsApp opened! Formatted text also copied to clipboard.';
+    setToastMessage(waToast);
+
+    const label = templateType === 'custom'
+      ? `Batch Draft (${activeDraft?.presetName || 'Custom'})`
+      : templateType === 'cold'
+      ? 'Cold Outreach (First Message)'
+      : 'Follow-up Message';
+
     await recordPipelineAction({
       channel: 'WhatsApp',
       templateType,
-      notes: `Sent ${templateType === 'cold' ? 'Cold Outreach (First Message)' : 'Follow-up Message'} via WhatsApp to ${cleanContactName(effectiveContactPerson)} Ji.`,
-      nextActionTitle: 'WhatsApp Follow-up Message'
+      notes: `Sent ${label} via WhatsApp to ${greetingLabel}.`,
+      nextActionTitle: 'WhatsApp Follow-up Message',
+      customToast: waToast
     });
   };
 
@@ -217,9 +368,15 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
     setIsSendingEmail(true);
     setEmailError(null);
 
-    const subject = emailSubject || buildEmailSubject(selectedEmailTemplate, effectiveCompanyName);
-    const body = emailBody || buildEmailBody(selectedEmailTemplate, effectiveContactPerson, effectiveCompanyName, senderInfo);
-    const htmlBody = buildEmailHtml(selectedEmailTemplate, effectiveContactPerson, effectiveCompanyName, senderInfo);
+    const fallbackType = selectedEmailTemplate === 'custom' ? assignedEmailType : selectedEmailTemplate;
+    const subject = emailSubject || buildEmailSubject(fallbackType, effectiveCompanyName, templateVars);
+    const body = emailBody || buildEmailBody(fallbackType, effectiveContactPerson, effectiveCompanyName, senderInfo, templateVars);
+
+    const defaultPlainBody = buildEmailBody(fallbackType, effectiveContactPerson, effectiveCompanyName, senderInfo, templateVars);
+    const isEditedOrCustom = selectedEmailTemplate === 'custom' || isCustomEmailActive || body.trim() !== defaultPlainBody.trim();
+    const htmlBody = isEditedOrCustom
+      ? buildEmailHtmlFromBody(body)
+      : buildEmailHtml(fallbackType, effectiveContactPerson, effectiveCompanyName, senderInfo);
 
     try {
       await emailService.sendEmail({
@@ -233,14 +390,20 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
       setIsEmailModalOpen(false);
       setIsEmailDropdownOpen(false);
 
+      const label = selectedEmailTemplate === 'custom'
+        ? `Batch Email (${activeDraft?.presetName || 'Custom'})`
+        : selectedEmailTemplate === 'cold'
+        ? 'Cold Introduction Email'
+        : 'Follow-up Email';
+
       await recordPipelineAction({
         channel: 'Email',
         templateType: selectedEmailTemplate,
-        notes: `Sent ${selectedEmailTemplate === 'cold' ? 'Cold Introduction Email' : 'Follow-up Email'} (Hostinger SMTP) from ${currentConfig.fromName} <${currentConfig.fromEmail}> to ${cleanContactName(effectiveContactPerson)} Ji <${effectiveEmail}>.\nSubject: "${subject}"`,
+        notes: `Sent ${label} (Hostinger SMTP) from ${currentConfig.fromName} <${currentConfig.fromEmail}> to ${greetingLabel} <${effectiveEmail}>.\nSubject: "${subject}"`,
         nextActionTitle: 'Email Follow-up Message'
       });
 
-      setToastMessage(`✅ Email delivered to ${effectiveEmail} via Hostinger SMTP!`);
+      setToastMessage(`Email delivered to ${effectiveEmail} via Hostinger SMTP!`);
     } catch (err: any) {
       console.error('Direct SMTP send failed:', err);
       setEmailError(err.message || 'Failed to dispatch email via Hostinger SMTP. Please check password.');
@@ -253,7 +416,7 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
    * Fallback Email Execution (Hostinger Webmail, Gmail Web, Mailto)
    */
   const handleExecuteEmailFallback = async (
-    templateType: 'cold' | 'followup',
+    templateType: 'cold' | 'followup' | 'custom',
     targetEmail: string,
     mode: 'hostinger' | 'gmail' | 'mailto' = 'hostinger',
     customSubject?: string,
@@ -261,13 +424,20 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
   ) => {
     if (!targetEmail) return;
 
-    const subject = customSubject || emailSubject || buildEmailSubject(templateType, effectiveCompanyName);
-    const body = customBody || emailBody || buildEmailBody(templateType, effectiveContactPerson, effectiveCompanyName, senderInfo);
+    const fallbackType = templateType === 'custom' ? assignedEmailType : templateType;
+    const subject = customSubject
+      || (templateType === 'custom' && activeDraft?.emailSubjectDraft
+        ? buildCustomEmailSubject(activeDraft.emailSubjectDraft, templateVars)
+        : buildEmailSubject(fallbackType, effectiveCompanyName, templateVars));
+    const body = customBody
+      || (templateType === 'custom' && activeDraft?.emailBodyDraft
+        ? buildCustomEmailBody(activeDraft.emailBodyDraft, templateVars, senderInfo)
+        : buildEmailBody(fallbackType, effectiveContactPerson, effectiveCompanyName, senderInfo, templateVars));
 
     if (mode === 'hostinger') {
       navigator.clipboard.writeText(`To: ${targetEmail}\nSubject: ${subject}\n\n${body}`);
       window.open(getHostingerWebmailUrl(), '_blank', 'noopener,noreferrer');
-      setToastMessage(`✅ Copied to clipboard & opened Hostinger Webmail! Follow-up set.`);
+      setToastMessage('Copied to clipboard & opened Hostinger Webmail! Follow-up set.');
     } else if (mode === 'gmail') {
       const gmailUrl = buildGmailComposeUrl(targetEmail, subject, body);
       window.open(gmailUrl, '_blank', 'noopener,noreferrer');
@@ -285,10 +455,16 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
     setIsEmailDropdownOpen(false);
     setIsEmailModalOpen(false);
 
+    const label = templateType === 'custom'
+      ? `Batch Email (${activeDraft?.presetName || 'Custom'})`
+      : templateType === 'cold'
+      ? 'Cold Introduction Email'
+      : 'Follow-up Email';
+
     await recordPipelineAction({
       channel: 'Email',
       templateType,
-      notes: `Sent ${templateType === 'cold' ? 'Cold Introduction Email' : 'Follow-up Email'} (${mode.toUpperCase()}) to ${cleanContactName(effectiveContactPerson)} Ji <${targetEmail}>.\nSubject: "${subject}"`,
+      notes: `Sent ${label} (${mode.toUpperCase()}) to ${greetingLabel} <${targetEmail}>.\nSubject: "${subject}"`,
       nextActionTitle: 'Email Follow-up Message'
     });
   };
@@ -298,9 +474,10 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
    */
   const recordPipelineAction = async (params: {
     channel: 'WhatsApp' | 'Email';
-    templateType: 'cold' | 'followup';
+    templateType: 'cold' | 'followup' | 'custom';
     notes: string;
     nextActionTitle: string;
+    customToast?: string;
   }) => {
     const bizId = business?.id;
     const orgId = business?.organizationId || currentUser?.organizationId || 'org_default';
@@ -320,7 +497,7 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
         type: params.channel,
         channel: params.channel,
         notes: `${params.notes}\nSchedule: 5-Day follow-up set for ${followUpDate}.`,
-        outcome: params.templateType === 'cold' ? 'Cold Outreach Sent' : 'Follow-up Sent',
+        outcome: params.templateType === 'followup' ? 'Follow-up Sent' : 'Cold Outreach Sent',
         followUpDate: followUpDate,
         nextAction: params.nextActionTitle,
         activityDate: new Date().toISOString().split('T')[0],
@@ -358,9 +535,9 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
       }
 
       setLoggingStatus('saved');
-      if (!toastMessage) {
-        setToastMessage(`✅ ${params.channel} logged! Follow-up set for ${followUpDate}`);
-      }
+      setToastMessage(
+        params.customToast || `✅ ${params.channel} logged! Follow-up set for ${followUpDate}`
+      );
       setTimeout(() => {
         setLoggingStatus('idle');
         setToastMessage('');
@@ -396,16 +573,24 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
           <div className="relative inline-flex rounded-lg shadow-2xs" ref={waDropdownRef}>
             <button
               type="button"
-              onClick={() => handleExecuteWhatsApp(assignedWaType, primaryPhone)}
-              title={`1-Click WhatsApp (${assignedWaType === 'cold' ? 'Cold Outreach' : 'Follow-up'} Template) → Auto-logs to CRM & sets 5-day follow-up`}
-              className={`inline-flex items-center space-x-1 bg-green-50 hover:bg-green-100 active:bg-green-200 text-green-700 font-bold border border-green-300 rounded-l-lg transition-colors border-r-0 ${padding}`}
+              onClick={() => handleExecuteWhatsApp(defaultWaType, primaryPhone)}
+              title={
+                isCustomWaActive
+                  ? `1-Click WhatsApp (Batch Draft: ${activeDraft?.presetName}) → Auto-logs & sets 5-day follow-up`
+                  : `1-Click WhatsApp (${assignedWaType === 'cold' ? 'Cold Outreach' : 'Follow-up'} Template) → Auto-logs to CRM & sets 5-day follow-up`
+              }
+              className={`inline-flex items-center space-x-1 font-bold border rounded-l-lg transition-colors border-r-0 ${
+                isCustomWaActive
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                  : 'bg-green-50 hover:bg-green-100 active:bg-green-200 text-green-700 border-green-300'
+              } ${padding}`}
             >
               {loggingStatus === 'saving' ? (
-                <div className="w-3.5 h-3.5 border-2 border-green-600 border-t-transparent rounded-full animate-spin" />
+                <div className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
               ) : (
                 <MessageSquare className={iconSize} />
               )}
-              <span>WhatsApp</span>
+              <span>{isCustomWaActive ? 'WA (Draft)' : 'WhatsApp'}</span>
             </button>
 
             <button
@@ -415,7 +600,11 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                 setIsEmailDropdownOpen(false);
               }}
               title="Select WhatsApp Template or Preview"
-              className="inline-flex items-center justify-center bg-green-50 hover:bg-green-100 text-green-700 font-bold border border-green-300 rounded-r-lg px-1 transition-colors"
+              className={`inline-flex items-center justify-center font-bold border rounded-r-lg px-1 transition-colors ${
+                isCustomWaActive
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                  : 'bg-green-50 hover:bg-green-100 text-green-700 border-green-300'
+              }`}
             >
               <ChevronDown className="w-3 h-3" />
             </button>
@@ -431,11 +620,49 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                     </span>
                   </div>
                   <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                    assignedWaType === 'cold' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'
+                    isCustomWaActive
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : assignedWaType === 'cold' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'
                   }`}>
-                    Auto: {assignedWaType.toUpperCase()}
+                    {isCustomWaActive ? 'Batch Draft Active' : `Auto: ${assignedWaType.toUpperCase()}`}
                   </span>
                 </div>
+
+                {/* Active Batch Draft Option */}
+                {isCustomWaActive && activeDraft && (
+                  <div className="p-2 rounded-lg bg-emerald-50/70 border border-emerald-200 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-emerald-950 flex items-center space-x-1 truncate">
+                        <Layers className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span className="truncate">{activeDraft.presetName}</span>
+                      </span>
+                      <span className="text-[9px] bg-emerald-600 text-white font-bold px-1.5 py-0.5 rounded shrink-0">
+                        Active
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-emerald-800 line-clamp-1">
+                      {getWaTextForType('custom').split('\n')[0]}
+                    </p>
+                    <div className="flex items-center space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleExecuteWhatsApp('custom', primaryPhone)}
+                        className="flex-1 text-center bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-1 px-2 rounded text-[11px] transition-colors flex items-center justify-center space-x-1 shadow-2xs"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Send Batch Draft</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openWaPreview('custom')}
+                        title="Preview / Edit"
+                        className="p-1 text-emerald-700 hover:text-emerald-950 bg-white border border-emerald-200 rounded"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Cold WA */}
                 <div className="p-2 rounded-lg hover:bg-slate-50 border border-slate-100 hover:border-slate-200 transition-colors">
@@ -444,14 +671,14 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                       <Sparkles className="w-3.5 h-3.5 text-blue-600" />
                       <span>1. Cold Outreach</span>
                     </span>
-                    {assignedWaType === 'cold' && (
+                    {!isCustomWaActive && assignedWaType === 'cold' && (
                       <span className="text-[9px] bg-blue-50 text-blue-700 font-bold px-1.5 py-0.5 rounded border border-blue-200">
                         Assigned
                       </span>
                     )}
                   </div>
                   <p className="text-[10px] text-slate-500 line-clamp-1 mb-2">
-                    "Hi {cleanContactName(effectiveContactPerson)} Ji, Gajendra here from KRGONE..."
+                    "Hi {greetingLabel}, Gajendra here from KRGONE..."
                   </p>
                   <div className="flex items-center space-x-1.5">
                     <button
@@ -480,14 +707,14 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                       <Repeat className="w-3.5 h-3.5 text-amber-600" />
                       <span>2. Follow-up</span>
                     </span>
-                    {assignedWaType === 'followup' && (
+                    {!isCustomWaActive && assignedWaType === 'followup' && (
                       <span className="text-[9px] bg-amber-50 text-amber-700 font-bold px-1.5 py-0.5 rounded border border-amber-200">
                         Assigned
                       </span>
                     )}
                   </div>
                   <p className="text-[10px] text-slate-500 line-clamp-1 mb-2">
-                    "Hi {cleanContactName(effectiveContactPerson)} Ji, just following up on my earlier message..."
+                    "Hi {greetingLabel}, just following up on my earlier message..."
                   </p>
                   <div className="flex items-center space-x-1.5">
                     <button
@@ -509,12 +736,56 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                   </div>
                 </div>
 
+                {/* Launch Mode Toggle (WhatsApp Web vs Desktop/Mobile App) */}
+                <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold text-slate-600">Open Via:</span>
+                  <div className="inline-flex rounded-md bg-white border border-slate-200 p-0.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => handleChangeWaLaunchMode('web')}
+                      className={`px-2 py-0.5 rounded cursor-pointer ${
+                        waLaunchMode === 'web'
+                          ? 'bg-green-600 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                      title="Opens WhatsApp Web directly and preserves all line breaks, *bold*, and emojis"
+                    >
+                      WA Web (Formatted)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleChangeWaLaunchMode('app')}
+                      className={`px-2 py-0.5 rounded cursor-pointer ${
+                        waLaunchMode === 'app'
+                          ? 'bg-slate-800 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                      title="Opens mobile/desktop app & copies formatted message to clipboard"
+                    >
+                      App
+                    </button>
+                  </div>
+                </div>
+
                 <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500">
                   <span className="flex items-center space-x-1 text-slate-600 font-medium">
                     <Clock className="w-3 h-3 text-indigo-500" />
                     <span>Auto-schedules +5 days</span>
                   </span>
-                  <span className="font-semibold text-green-700">Auto-logs CRM</span>
+                  {onOpenDraftSettings ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsWaDropdownOpen(false);
+                        onOpenDraftSettings();
+                      }}
+                      className="font-bold text-blue-700 hover:underline"
+                    >
+                      Manage Batch Draft
+                    </button>
+                  ) : (
+                    <span className="font-semibold text-green-700">Auto-logs CRM</span>
+                  )}
                 </div>
               </div>
             )}
@@ -532,12 +803,20 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
             {/* Primary Email Button opens the dedicated Action Modal */}
             <button
               type="button"
-              onClick={() => openEmailModal(assignedEmailType)}
-              title={`1-Click Email (${assignedEmailType === 'cold' ? 'Cold Outreach' : 'Follow-up'} Template) → Send via Hostinger SMTP`}
-              className={`inline-flex items-center space-x-1 bg-blue-50 hover:bg-blue-100 active:bg-blue-200 text-blue-700 font-bold border border-blue-300 rounded-l-lg transition-colors border-r-0 ${padding}`}
+              onClick={() => openEmailModal(defaultEmailType)}
+              title={
+                isCustomEmailActive
+                  ? `1-Click Email (Batch Draft: ${activeDraft?.presetName}) → Send via Hostinger SMTP`
+                  : `1-Click Email (${assignedEmailType === 'cold' ? 'Cold Outreach' : 'Follow-up'} Template) → Send via Hostinger SMTP`
+              }
+              className={`inline-flex items-center space-x-1 font-bold border rounded-l-lg transition-colors border-r-0 ${
+                isCustomEmailActive
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white border-blue-700'
+                  : 'bg-blue-50 hover:bg-blue-100 active:bg-blue-200 text-blue-700 border-blue-300'
+              } ${padding}`}
             >
               <Mail className={iconSize} />
-              <span>Email</span>
+              <span>{isCustomEmailActive ? 'Email (Draft)' : 'Email'}</span>
             </button>
 
             <button
@@ -547,7 +826,11 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                 setIsWaDropdownOpen(false);
               }}
               title="Select Email Options or Quick Launch Hostinger Webmail"
-              className="inline-flex items-center justify-center bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold border border-blue-300 rounded-r-lg px-1 transition-colors"
+              className={`inline-flex items-center justify-center font-bold border rounded-r-lg px-1 transition-colors ${
+                isCustomEmailActive
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white border-blue-700'
+                  : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-300'
+              }`}
             >
               <ChevronDown className="w-3 h-3" />
             </button>
@@ -563,11 +846,49 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                     </span>
                   </div>
                   <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                    assignedEmailType === 'cold' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'
+                    isCustomEmailActive
+                      ? 'bg-blue-100 text-blue-800'
+                      : assignedEmailType === 'cold' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'
                   }`}>
-                    Auto: {assignedEmailType.toUpperCase()}
+                    {isCustomEmailActive ? 'Batch Draft Active' : `Auto: ${assignedEmailType.toUpperCase()}`}
                   </span>
                 </div>
+
+                {/* Active Batch Email Draft */}
+                {isCustomEmailActive && activeDraft && (
+                  <div className="p-2 rounded-lg bg-blue-50/70 border border-blue-200 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-blue-950 flex items-center space-x-1 truncate">
+                        <Layers className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        <span className="truncate">{activeDraft.presetName}</span>
+                      </span>
+                      <span className="text-[9px] bg-blue-600 text-white font-bold px-1.5 py-0.5 rounded shrink-0">
+                        Active
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-blue-800 font-medium truncate">
+                      Subject: {buildCustomEmailSubject(activeDraft.emailSubjectDraft || EMAIL_TEMPLATES.cold.defaultSubject, templateVars)}
+                    </p>
+                    <div className="flex items-center space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEmailModal('custom')}
+                        className="flex-1 text-center bg-blue-600 hover:bg-blue-700 text-white font-bold py-1 px-2 rounded text-[10px] transition-colors flex items-center justify-center space-x-1 shadow-2xs"
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>1-Click Hostinger Send</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExecuteEmailFallback('custom', effectiveEmail, 'hostinger')}
+                        title="Open Hostinger Webmail"
+                        className="px-2 py-1 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 font-bold rounded text-[10px]"
+                      >
+                        Webmail
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Option 1: Cold Email */}
                 <div className="p-2 rounded-lg hover:bg-slate-50 border border-slate-100 hover:border-slate-200 transition-colors space-y-1.5">
@@ -576,7 +897,7 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                       <Sparkles className="w-3.5 h-3.5 text-blue-600" />
                       <span>1. Cold Outreach Email</span>
                     </span>
-                    {assignedEmailType === 'cold' && (
+                    {!isCustomEmailActive && assignedEmailType === 'cold' && (
                       <span className="text-[9px] bg-blue-50 text-blue-700 font-bold px-1.5 py-0.5 rounded border border-blue-200">
                         Assigned
                       </span>
@@ -612,7 +933,7 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                       <Repeat className="w-3.5 h-3.5 text-amber-600" />
                       <span>2. Follow-up Email</span>
                     </span>
-                    {assignedEmailType === 'followup' && (
+                    {!isCustomEmailActive && assignedEmailType === 'followup' && (
                       <span className="text-[9px] bg-amber-50 text-amber-700 font-bold px-1.5 py-0.5 rounded border border-amber-200">
                         Assigned
                       </span>
@@ -647,18 +968,32 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                     <Clock className="w-3 h-3 text-indigo-500" />
                     <span>Auto-schedules +5 days</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsEmailDropdownOpen(false);
-                      setIsEmailModalOpen(true);
-                      setIsSmtpConfigOpen(true);
-                    }}
-                    className="font-bold text-purple-700 hover:underline flex items-center space-x-0.5"
-                  >
-                    <SettingsIcon className="w-2.5 h-2.5" />
-                    <span>Configure Mailbox</span>
-                  </button>
+                  <div className="flex items-center space-x-2">
+                    {onOpenDraftSettings && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEmailDropdownOpen(false);
+                          onOpenDraftSettings();
+                        }}
+                        className="font-bold text-blue-700 hover:underline"
+                      >
+                        Batch Draft
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsEmailDropdownOpen(false);
+                        setIsEmailModalOpen(true);
+                        setIsSmtpConfigOpen(true);
+                      }}
+                      className="font-bold text-purple-700 hover:underline flex items-center space-x-0.5"
+                    >
+                      <SettingsIcon className="w-2.5 h-2.5" />
+                      <span>Mailbox</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -700,102 +1035,155 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                 <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center text-green-700">
                   <MessageSquare className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 text-sm">WhatsApp Message Preview</h3>
-                  <p className="text-[11px] text-slate-500">
-                    To: <span className="font-semibold text-slate-700">{cleanContactName(effectiveContactPerson)} Ji</span> ({effectiveCompanyName || 'Business'})
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsWaPreviewOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200 transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4 overflow-y-auto flex-1 text-xs">
-              <div className="flex rounded-lg bg-slate-100 p-1 space-x-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedWaTemplate('cold');
-                    setWaPreviewText(buildWhatsAppMessage('cold', effectiveContactPerson, effectiveCompanyName));
-                  }}
-                  className={`flex-1 py-1.5 px-3 rounded-md font-bold text-xs transition-colors flex items-center justify-center space-x-1.5 ${
-                    selectedWaTemplate === 'cold' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Cold Outreach</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedWaTemplate('followup');
-                    setWaPreviewText(buildWhatsAppMessage('followup', effectiveContactPerson, effectiveCompanyName));
-                  }}
-                  className={`flex-1 py-1.5 px-3 rounded-md font-bold text-xs transition-colors flex items-center justify-center space-x-1.5 ${
-                    selectedWaTemplate === 'followup' ? 'bg-white text-amber-700 shadow-xs' : 'text-slate-600'
-                  }`}
-                >
-                  <Repeat className="w-3.5 h-3.5" />
-                  <span>Follow-up</span>
-                </button>
-              </div>
-
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[11px] font-semibold text-slate-600">Message Body:</span>
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(waPreviewText, 'wa')}
-                    className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-600 hover:text-indigo-600"
-                  >
-                    {copiedType === 'wa' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedType === 'wa' ? 'Copied!' : 'Copy text'}</span>
-                  </button>
-                </div>
-                <textarea
-                  rows={10}
-                  value={waPreviewText}
-                  onChange={(e) => setWaPreviewText(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 p-3 text-xs text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-green-500/20 font-sans leading-relaxed"
-                />
-              </div>
-
-              <div className="p-3 bg-green-50/80 border border-green-200 rounded-xl text-[11px] text-green-900 space-y-1">
-                <div className="font-bold flex items-center space-x-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-green-700" />
-                  <span>Automated Follow-Up (+5 Days)</span>
-                </div>
-                <p className="text-[10px] text-green-800">
-                  Sending will move this lead to <strong>CONTACTED</strong> and schedule follow-up for <strong>{calculateNextFollowUpDate(5)}</strong>.
+                <h3 className="font-bold text-slate-900 text-sm">WhatsApp Message Preview</h3>
+                <p className="text-[11px] text-slate-500">
+                  To: <span className="font-semibold text-slate-700">{greetingLabel}</span> ({effectiveCompanyName || 'Business'})
                 </p>
               </div>
             </div>
+            <button
+              onClick={() => setIsWaPreviewOpen(false)}
+              className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
 
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+          <div className="p-5 space-y-4 overflow-y-auto flex-1 text-xs">
+            <div className="flex rounded-lg bg-slate-100 p-1 space-x-1">
+              {(isCustomWaActive || selectedWaTemplate === 'custom') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedWaTemplate('custom');
+                    setWaPreviewText(getWaTextForType('custom'));
+                  }}
+                  className={`flex-1 py-1.5 px-3 rounded-md font-bold text-xs transition-colors flex items-center justify-center space-x-1.5 ${
+                    selectedWaTemplate === 'custom' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Batch Draft</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setIsWaPreviewOpen(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-lg"
+                onClick={() => {
+                  setSelectedWaTemplate('cold');
+                  setWaPreviewText(getWaTextForType('cold'));
+                }}
+                className={`flex-1 py-1.5 px-3 rounded-md font-bold text-xs transition-colors flex items-center justify-center space-x-1.5 ${
+                  selectedWaTemplate === 'cold' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
+                }`}
               >
-                Cancel
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Cold Outreach</span>
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setSelectedWaTemplate('followup');
+                  setWaPreviewText(getWaTextForType('followup'));
+                }}
+                className={`flex-1 py-1.5 px-3 rounded-md font-bold text-xs transition-colors flex items-center justify-center space-x-1.5 ${
+                  selectedWaTemplate === 'followup' ? 'bg-white text-amber-700 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <Repeat className="w-3.5 h-3.5" />
+                <span>Follow-up</span>
+              </button>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[11px] font-semibold text-slate-600">Message Body:</span>
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(waPreviewText, 'wa')}
+                  className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-600 hover:text-indigo-600"
+                >
+                  {copiedType === 'wa' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedType === 'wa' ? 'Copied!' : 'Copy text'}</span>
+                </button>
+              </div>
+              <textarea
+                rows={10}
+                value={waPreviewText}
+                onChange={(e) => setWaPreviewText(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 p-3 text-xs text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-green-500/20 font-sans leading-relaxed"
+              />
+            </div>
+
+            <div className="p-3 bg-green-50/80 border border-green-200 rounded-xl text-[11px] text-green-900 space-y-1">
+              <div className="font-bold flex items-center space-x-1.5">
+                <Calendar className="w-3.5 h-3.5 text-green-700" />
+                <span>Automated Follow-Up (+5 Days)</span>
+              </div>
+              <p className="text-[10px] text-green-800">
+                Sending will move this lead to <strong>CONTACTED</strong> and schedule follow-up for <strong>{calculateNextFollowUpDate(5)}</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                onClick={() => setIsWaPreviewOpen(false)}
+                className="px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-lg"
+              >
+                Cancel
+              </button>
+              {onUpdateActiveDraft && (
+                <button
+                  type="button"
+                  disabled={savingBatchDraft}
+                  onClick={handleApplyWaAsBatchDraft}
+                  title="Save this edited message as the active WhatsApp Batch Draft for your next contacts"
+                  className="px-3 py-2 text-xs font-bold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 rounded-lg flex items-center space-x-1"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{savingBatchDraft ? 'Saving...' : 'Keep for Next Contacts'}</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center space-x-2">
+              <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => handleChangeWaLaunchMode('web')}
+                  className={`px-2 py-1 rounded-md cursor-pointer ${
+                    waLaunchMode === 'web' ? 'bg-green-600 text-white' : 'text-slate-600'
+                  }`}
+                  title="Preserves line breaks, *bold*, and emojis"
+                >
+                  WA Web
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleChangeWaLaunchMode('app')}
+                  className={`px-2 py-1 rounded-md cursor-pointer ${
+                    waLaunchMode === 'app' ? 'bg-slate-800 text-white' : 'text-slate-600'
+                  }`}
+                  title="Opens App & copies formatted text to clipboard"
+                >
+                  App
+                </button>
+              </div>
+              <button
+                type="button"
                 onClick={() => handleExecuteWhatsApp(selectedWaTemplate, primaryPhone, waPreviewText)}
-                className="px-4 py-2 text-xs font-bold text-white bg-green-600 hover:bg-green-700 rounded-lg shadow-sm flex items-center space-x-1.5"
+                className="px-4 py-2 text-xs font-bold text-white bg-green-600 hover:bg-green-700 rounded-lg shadow-sm flex items-center space-x-1.5 cursor-pointer"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>Open in WhatsApp & Log</span>
+                <span>Open in {waLaunchMode === 'web' ? 'WhatsApp Web' : 'WhatsApp App'} & Log</span>
               </button>
             </div>
           </div>
         </div>
-      )}
+      </div>
+    )}
 
       {/* FULL EMAIL ACTION & 1-CLICK DISPATCH MODAL */}
       {isEmailModalOpen && (
@@ -815,7 +1203,7 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                     </span>
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    To: <span className="font-semibold text-slate-700">{cleanContactName(effectiveContactPerson)} Ji</span> &lt;<span className="font-mono text-purple-700">{effectiveEmail}</span>&gt;
+                    To: <span className="font-semibold text-slate-700">{greetingLabel}</span> &lt;<span className="font-mono text-purple-700">{effectiveEmail}</span>&gt;
                   </p>
                 </div>
               </div>
@@ -886,12 +1274,28 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
 
               {/* Template Tabs */}
               <div className="flex rounded-lg bg-slate-100 p-1 space-x-1">
+                {(isCustomEmailActive || selectedEmailTemplate === 'custom') && activeDraft && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedEmailTemplate('custom');
+                      setEmailSubject(buildCustomEmailSubject(activeDraft.emailSubjectDraft || EMAIL_TEMPLATES.cold.defaultSubject, templateVars));
+                      setEmailBody(buildCustomEmailBody(activeDraft.emailBodyDraft || '', templateVars, senderInfo));
+                    }}
+                    className={`flex-1 py-1.5 px-3 rounded-md font-bold text-xs transition-colors flex items-center justify-center space-x-1.5 ${
+                      selectedEmailTemplate === 'custom' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Batch Draft</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedEmailTemplate('cold');
-                    setEmailSubject(buildEmailSubject('cold', effectiveCompanyName));
-                    setEmailBody(buildEmailBody('cold', effectiveContactPerson, effectiveCompanyName, senderInfo));
+                    setEmailSubject(buildEmailSubject('cold', effectiveCompanyName, templateVars));
+                    setEmailBody(buildEmailBody('cold', effectiveContactPerson, effectiveCompanyName, senderInfo, templateVars));
                   }}
                   className={`flex-1 py-1.5 px-3 rounded-md font-bold text-xs transition-colors flex items-center justify-center space-x-1.5 ${
                     selectedEmailTemplate === 'cold' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
@@ -904,8 +1308,8 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                   type="button"
                   onClick={() => {
                     setSelectedEmailTemplate('followup');
-                    setEmailSubject(buildEmailSubject('followup', effectiveCompanyName));
-                    setEmailBody(buildEmailBody('followup', effectiveContactPerson, effectiveCompanyName, senderInfo));
+                    setEmailSubject(buildEmailSubject('followup', effectiveCompanyName, templateVars));
+                    setEmailBody(buildEmailBody('followup', effectiveContactPerson, effectiveCompanyName, senderInfo, templateVars));
                   }}
                   className={`flex-1 py-1.5 px-3 rounded-md font-bold text-xs transition-colors flex items-center justify-center space-x-1.5 ${
                     selectedEmailTemplate === 'followup' ? 'bg-white text-amber-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
@@ -982,13 +1386,27 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
 
             {/* Modal Actions */}
             <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setIsEmailModalOpen(false)}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-lg transition"
-              >
-                Cancel
-              </button>
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEmailModalOpen(false)}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-lg transition"
+                >
+                  Cancel
+                </button>
+                {onUpdateActiveDraft && (
+                  <button
+                    type="button"
+                    disabled={savingBatchDraft}
+                    onClick={handleApplyEmailAsBatchDraft}
+                    title="Save this edited email as the active Batch Draft for your next contacts"
+                    className="px-2.5 py-2 text-xs font-bold text-blue-800 bg-blue-100 hover:bg-blue-200 rounded-lg transition flex items-center space-x-1"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>{savingBatchDraft ? 'Saving...' : 'Keep for Next Contacts'}</span>
+                  </button>
+                )}
+              </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 {/* Fallbacks */}

@@ -12,6 +12,7 @@ import { BulkImport } from './pages/BulkImport';
 import { Settings } from './pages/Settings';
 import { SalesPerformance } from './pages/SalesPerformance';
 import MarketingOS from './pages/MarketingOS';
+import { ProductDeck } from './pages/ProductDeck';
 
 
 export default function App() {
@@ -200,6 +201,20 @@ export default function App() {
                 <MarketingOS user={user!} />
               </Layout>
             </ProtectedRoute>
+          }
+        />
+
+        {/* Product Presentation Deck & User Guide (Works inside workspace or pre-login) */}
+        <Route
+          path="/product-deck"
+          element={
+            user ? (
+              <Layout user={user}>
+                <ProductDeck user={user} />
+              </Layout>
+            ) : (
+              <ProductDeck user={null} />
+            )
           }
         />
 

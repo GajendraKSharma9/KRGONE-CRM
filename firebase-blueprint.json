@@ -4,11 +4,21 @@
       "title": "users",
       "type": "object",
       "properties": {
-        "organizationId": { "type": "string" },
-        "name": { "type": "string" },
-        "email": { "type": "string" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "organizationId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 200 },
+        "requestedCompany": { "type": "string", "maxLength": 200 },
+        "requestedRole": { "type": "string", "enum": ["Manager", "Telecaller", "Salesperson"] },
+        "role": { "type": "string", "enum": ["Manager", "Telecaller", "Salesperson"] },
+        "active": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "approvedBy": { "type": "string", "maxLength": 200 },
+        "approvedAt": { "type": "string" },
+        "rejectedAt": { "type": "string" },
         "monthlyTarget": { "type": "number" },
-        "createdAt": { "type": "string" }
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
       },
       "required": ["organizationId", "name", "email"]
     },
@@ -32,6 +42,7 @@
         "mobile": { "type": "string" },
         "email": { "type": "string" },
         "industry": { "type": "string" },
+        "subCategory": { "type": "string" },
         "status": { "type": "string" },
         "dealValue": { "type": "number" },
         "expectedClosureDate": { "type": "string" },
@@ -161,6 +172,53 @@
         "createdAt": { "type": "string" }
       },
       "required": ["organizationId", "channelId", "period", "decision", "reason", "createdBy"]
+    },
+    "outreach_templates": {
+      "title": "outreach_templates",
+      "type": "object",
+      "properties": {
+        "organizationId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "whatsappTemplate": { "type": "string" },
+        "emailSubject": { "type": "string" },
+        "emailBody": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["organizationId", "name", "category", "createdBy"]
+    },
+    "outreach_drafts": {
+      "title": "outreach_drafts",
+      "type": "object",
+      "properties": {
+        "organizationId": { "type": "string" },
+        "userId": { "type": "string" },
+        "presetId": { "type": "string" },
+        "presetName": { "type": "string" },
+        "useCustomWhatsapp": { "type": "boolean" },
+        "whatsappDraft": { "type": "string" },
+        "useCustomEmail": { "type": "boolean" },
+        "emailSubjectDraft": { "type": "string" },
+        "emailBodyDraft": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["organizationId", "userId", "presetName", "useCustomWhatsapp", "useCustomEmail"]
+    },
+    "contact_categories": {
+      "title": "contact_categories",
+      "type": "object",
+      "properties": {
+        "organizationId": { "type": "string" },
+        "name": { "type": "string" },
+        "subCategories": { "type": "array" },
+        "sortOrder": { "type": "number" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["organizationId", "name", "subCategories", "createdBy"]
     }
   },
   "firestore": {
@@ -207,6 +265,18 @@
     "/marketing_insights/{insightId}": {
       "schema": "marketing_insights",
       "description": "Marketing optimization insights"
+    },
+    "/outreach_templates/{templateId}": {
+      "schema": "outreach_templates",
+      "description": "Saved category-specific WhatsApp and Email outreach presets"
+    },
+    "/outreach_drafts/{draftId}": {
+      "schema": "outreach_drafts",
+      "description": "Active per-user batch outreach draft configuration"
+    },
+    "/contact_categories/{categoryId}": {
+      "schema": "contact_categories",
+      "description": "Editable two-level Category and Sub-Category directory structure"
     }
   }
 }

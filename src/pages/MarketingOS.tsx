@@ -388,23 +388,25 @@ export default function MarketingOS({ user }: MarketingOSProps) {
 
       // Auto-ensure user's profile is fully registered and role is 'Manager' in Firestore,
       // so security rules' exists() and isManager() helper checks succeed flawlessly.
-      console.log("[SEED DIAGNOSTIC] Step 1.5: Ensuring user profile exists in Firestore with Manager role...");
-      try {
-        const userRef = doc(db, 'users', authUid);
-        await setDoc(userRef, {
-          uid: authUid,
-          email: auth.currentUser?.email || user.email || '',
-          name: user.name || 'Manager',
-          role: 'Manager',
-          active: true,
-          organizationId: orgId,
-          updatedAt: new Date().toISOString()
-        }, { merge: true });
-        console.log("[SEED DIAGNOSTIC] User profile successfully merged in Firestore.");
-        setSeedStatus('User profile successfully merged in Firestore.');
-      } catch (profileErr: any) {
-        console.warn("[SEED DIAGNOSTIC] Non-fatal profile merge issue:", profileErr);
-        setSeedStatus(`Profile merge note: ${profileErr.message || profileErr}`);
+      if (!user.isDemo && authUid !== 'demo_manager_uid') {
+        console.log("[SEED DIAGNOSTIC] Step 1.5: Ensuring user profile exists in Firestore with Manager role...");
+        try {
+          const userRef = doc(db, 'users', authUid);
+          await setDoc(userRef, {
+            uid: authUid,
+            email: auth.currentUser?.email || user.email || '',
+            name: user.name || 'Manager',
+            role: 'Manager',
+            active: true,
+            organizationId: orgId,
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+          console.log("[SEED DIAGNOSTIC] User profile successfully merged in Firestore.");
+          setSeedStatus('User profile successfully merged in Firestore.');
+        } catch (profileErr: any) {
+          console.warn("[SEED DIAGNOSTIC] Non-fatal profile merge issue:", profileErr);
+          setSeedStatus(`Profile merge note: ${profileErr.message || profileErr}`);
+        }
       }
 
       const defaultChannels = [

@@ -10,22 +10,29 @@ import {
 import { db } from '../firebase/config';
 import { Activity } from '../types';
 import { businessService } from './businessService';
+import { DEMO_ORG_ID, DEMO_STORAGE_KEYS, isDemoSession } from './demoService';
 
 const COLLECTION_NAME = 'activities';
 const LOCAL_STORAGE_KEY = 'krg_activities_store';
 
-function getLocalStore(): Activity[] {
+function getStorageKey(organizationId?: string): string {
+  return isDemoSession() || organizationId === DEMO_ORG_ID
+    ? DEMO_STORAGE_KEYS.activities
+    : LOCAL_STORAGE_KEY;
+}
+
+function getLocalStore(organizationId?: string): Activity[] {
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    const raw = localStorage.getItem(getStorageKey(organizationId));
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
   }
 }
 
-function saveLocalStore(items: Activity[]): void {
+function saveLocalStore(items: Activity[], organizationId?: string): void {
   try {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(items));
+    localStorage.setItem(getStorageKey(organizationId), JSON.stringify(items));
   } catch (e) {
     console.warn('Failed to save activities to localStorage:', e);
   }
@@ -45,6 +52,12 @@ export const activityService = {
   // Get all activities for an organization
   async getActivities(organizationId: string): Promise<Activity[]> {
     if (!organizationId) return [];
+
+    if (isDemoSession() || organizationId === DEMO_ORG_ID) {
+      return getLocalStore(DEMO_ORG_ID)
+        .filter(a => a.organizationId === DEMO_ORG_ID)
+        .sort((a, b) => new Date(b.activityDate || b.createdAt || 0).getTime() - new Date(a.activityDate || a.createdAt || 0).getTime());
+    }
 
     let firestoreList: Activity[] = [];
 
@@ -94,6 +107,12 @@ export const activityService = {
   async getActivitiesByBusiness(businessId: string): Promise<Activity[]> {
     if (!businessId) return [];
 
+    if (isDemoSession()) {
+      return getLocalStore(DEMO_ORG_ID)
+        .filter(a => a.businessId === businessId)
+        .sort((a, b) => new Date(b.activityDate || b.createdAt || 0).getTime() - new Date(a.activityDate || a.createdAt || 0).getTime());
+    }
+
     let firestoreList: Activity[] = [];
 
     try {
@@ -140,8 +159,9 @@ export const activityService = {
   // Add activity
   async addActivity(data: Omit<Activity, 'id'>): Promise<Activity> {
     const now = new Date().toISOString();
+    const demo = isDemoSession() || data.organizationId === DEMO_ORG_ID;
     const payload: Record<string, any> = {
-      organizationId: data.organizationId,
+      organizationId: demo ? DEMO_ORG_ID : data.organizationId,
       businessId: data.businessId || '',
       businessName: data.businessName || '',
       type: data.type || data.channel || 'Call',
@@ -159,11 +179,13 @@ export const activityService = {
 
     let generatedId = `act_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-    try {
-      const docRef = await addDoc(collection(db, COLLECTION_NAME), payload);
-      generatedId = docRef.id;
-    } catch (error) {
-      console.warn('Firestore addDoc for activity failed, storing locally:', error);
+    if (!demo) {
+      try {
+        const docRef = await addDoc(collection(db, COLLECTION_NAME), payload);
+        generatedId = docRef.id;
+      } catch (error) {
+        console.warn('Firestore addDoc for activity failed, storing locally:', error);
+      }
     }
 
     const newActivity: Activity = {
@@ -171,9 +193,9 @@ export const activityService = {
       ...payload
     } as Activity;
 
-    const localStore = getLocalStore();
+    const localStore = getLocalStore(payload.organizationId);
     localStore.unshift(newActivity);
-    saveLocalStore(localStore);
+    saveLocalStore(localStore, payload.organizationId);
 
     // If followUpDate or nextAction or outcome is provided, update parent business
     if (data.businessId) {
@@ -205,11 +227,13 @@ export const activityService = {
 
   // Delete activity
   async deleteActivity(id: string): Promise<void> {
-    const docRef = doc(db, COLLECTION_NAME, id);
-    try {
-      await deleteDoc(docRef);
-    } catch (error) {
-      console.warn('Firestore deleteDoc for activity failed, deleting locally:', error);
+    if (!isDemoSession()) {
+      const docRef = doc(db, COLLECTION_NAME, id);
+      try {
+        await deleteDoc(docRef);
+      } catch (error) {
+        console.warn('Firestore deleteDoc for activity failed, deleting locally:', error);
+      }
     }
 
     const localStore = getLocalStore();

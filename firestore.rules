@@ -11,8 +11,23 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function isSuperAdmin() {
+      return isAuthenticated() && request.auth.token.email == 'gajendraysharma@gmail.com';
+    }
+
     function getUserData() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isApprovedUser() {
+      return isAuthenticated() && (
+        isSuperAdmin() ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          getUserData().get('active', true) == true &&
+          getUserData().get('approvalStatus', 'approved') == 'approved'
+        )
+      );
     }
 
     function getUserOrgId() {
@@ -22,133 +37,246 @@ service cloud.firestore {
     }
 
     function isSameOrg(orgId) {
-      return isAuthenticated() && (orgId == getUserOrgId() || orgId == 'org_' + request.auth.uid);
+      return isApprovedUser() && (orgId == getUserOrgId() || orgId == 'org_' + request.auth.uid);
     }
 
-    // Users Collection: Users can read and update profiles within their organization
-    match /users/{userId} {
-      allow read: if isOwner(userId) || isSameOrg(resource.data.organizationId);
-      allow create: if isAuthenticated() && (isOwner(userId) || isSameOrg(request.resource.data.organizationId));
-      allow update: if isAuthenticated() && (isOwner(userId) || isSameOrg(resource.data.organizationId));
-      allow delete: if isOwner(userId);
-    }
-
-    // Organizations Collection: Users can access their organization document
-    match /organizations/{orgId} {
-      allow read: if isSameOrg(orgId);
-      allow create: if isAuthenticated() && (orgId == 'org_' + request.auth.uid || isSameOrg(orgId));
-      allow update, delete: if isSameOrg(orgId);
-    }
-
-    // Businesses Collection: Strict organization isolation
-    match /businesses/{businessId} {
-      allow read: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-      allow create: if isAuthenticated() && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow update: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow delete: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-    }
-
-    // Activities Collection: Strict organization isolation
-    match /activities/{activityId} {
-      allow read: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-      allow create: if isAuthenticated() && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow update: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow delete: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-    }
-
-    // KPIs Collection: Strict organization isolation
-    match /kpis/{kpiId} {
-      allow read: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-      allow create: if isAuthenticated() && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow update: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow delete: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-    }
-
-    // Sales Targets Collection: Strict organization isolation
-    match /sales_targets/{targetId} {
-      allow read: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-      allow create: if isAuthenticated() && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow update: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow delete: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-    }
-
-    // Achievement Entries Collection: Strict organization isolation
-    match /achievement_entries/{achievementId} {
-      allow read: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-      allow create: if isAuthenticated() && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow update: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow delete: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-    }
-
-    // Team Reviews Collection: Strict organization isolation
-    match /team_reviews/{reviewId} {
-      allow read: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-      allow create: if isAuthenticated() && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow update: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow delete: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-    }
-
-    // Helper to check for Manager role
+    // Helper to check for Manager role (only for approved users or Super Admin)
     function isManager() {
-      return exists(/databases/$(database)/documents/users/$(request.auth.uid)) && (getUserData().role == 'Manager' || getUserData().role == 'manager');
+      return isApprovedUser() && (
+        isSuperAdmin() ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          (getUserData().role == 'Manager' || getUserData().role == 'manager')
+        )
+      );
     }
 
-    // Marketing Channels Collection: Strict organization and role isolation
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['organizationId', 'name', 'email'])
+        && data.organizationId is string && data.organizationId.size() > 0 && data.organizationId.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.email is string && data.email.size() > 0 && data.email.size() <= 200
+        && (!('uid' in data) || (data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128))
+        && (!('role' in data) || data.role in ['Manager', 'Telecaller', 'Salesperson', 'manager', 'telecaller', 'salesperson'])
+        && (!('requestedRole' in data) || data.requestedRole in ['Manager', 'Telecaller', 'Salesperson'])
+        && (!('requestedCompany' in data) || (data.requestedCompany is string && data.requestedCompany.size() <= 200))
+        && (!('active' in data) || data.active is bool)
+        && (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected'])
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 200))
+        && (!('monthlyTarget' in data) || data.monthlyTarget is number);
+    }
+
+    // Users Collection:
+    // - Pending users can only create their own locked pending request (`active: false`, `approvalStatus: 'pending'`)
+    // - Super Admin can read/list all users and approve/reject/assign workspace
+    // - Approved users can read teammates in their org; only Managers can add/update org teammates
+    match /users/{userId} {
+      allow read: if isSuperAdmin()
+        || isOwner(userId)
+        || (isApprovedUser() && isSameOrg(resource.data.organizationId));
+
+      allow create: if isValidUserProfile(request.resource.data) && (
+        isSuperAdmin() ||
+        (
+          isOwner(userId) &&
+          request.resource.data.get('uid', userId) == request.auth.uid &&
+          request.resource.data.active == false &&
+          request.resource.data.approvalStatus == 'pending' &&
+          request.resource.data.organizationId == 'pending_org' &&
+          request.resource.data.get('role', 'Telecaller') == 'Telecaller'
+        ) ||
+        (
+          isManager() &&
+          isSameOrg(request.resource.data.organizationId) &&
+          request.resource.data.organizationId != 'pending_org' &&
+          request.resource.data.get('approvalStatus', 'approved') == 'approved'
+        )
+      );
+
+      allow update: if isValidUserProfile(request.resource.data) && (
+        isSuperAdmin() ||
+        (
+          isManager() &&
+          isSameOrg(resource.data.organizationId) &&
+          request.resource.data.organizationId == resource.data.organizationId &&
+          request.resource.data.get('approvalStatus', 'approved') == resource.data.get('approvalStatus', 'approved')
+        ) ||
+        (
+          isApprovedUser() &&
+          isOwner(userId) &&
+          request.resource.data.organizationId == resource.data.organizationId &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.active == resource.data.active &&
+          request.resource.data.get('approvalStatus', 'approved') == resource.data.get('approvalStatus', 'approved')
+        )
+      );
+
+      allow delete: if isSuperAdmin() || isOwner(userId);
+    }
+
+    // Organizations Collection: Only approved users (or Super Admin) can access/create organizations
+    match /organizations/{orgId} {
+      allow read: if isSuperAdmin() || isSameOrg(orgId);
+      allow create: if isSuperAdmin() || (isApprovedUser() && (orgId == 'org_' + request.auth.uid || isSameOrg(orgId)));
+      allow update, delete: if isSuperAdmin() || (isManager() && isSameOrg(orgId));
+    }
+
+    // Businesses Collection: Strict approved-user + organization isolation
+    match /businesses/{businessId} {
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isSameOrg(request.resource.data.organizationId);
+      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId);
+      allow delete: if isSameOrg(resource.data.organizationId);
+    }
+
+    // Activities Collection: Strict approved-user + organization isolation
+    match /activities/{activityId} {
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isSameOrg(request.resource.data.organizationId);
+      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId);
+      allow delete: if isSameOrg(resource.data.organizationId);
+    }
+
+    // KPIs Collection: Strict approved-user + organization isolation
+    match /kpis/{kpiId} {
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isSameOrg(request.resource.data.organizationId);
+      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId);
+      allow delete: if isSameOrg(resource.data.organizationId);
+    }
+
+    // Sales Targets Collection: Strict approved-user + organization isolation
+    match /sales_targets/{targetId} {
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isSameOrg(request.resource.data.organizationId);
+      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId);
+      allow delete: if isSameOrg(resource.data.organizationId);
+    }
+
+    // Achievement Entries Collection: Strict approved-user + organization isolation
+    match /achievement_entries/{achievementId} {
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isSameOrg(request.resource.data.organizationId);
+      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId);
+      allow delete: if isSameOrg(resource.data.organizationId);
+    }
+
+    // Team Reviews Collection: Strict approved-user + organization isolation
+    match /team_reviews/{reviewId} {
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isSameOrg(request.resource.data.organizationId);
+      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId);
+      allow delete: if isSameOrg(resource.data.organizationId);
+    }
+
+    // Marketing Channels Collection: Strict approved-user + organization and role isolation
     match /marketing_channels/{channelId} {
-      allow read: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-      allow create: if isAuthenticated() && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid) && isManager();
-      allow update: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid)
-        && isManager();
-      allow delete: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && isManager();
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isSameOrg(request.resource.data.organizationId) && isManager();
+      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId) && isManager();
+      allow delete: if isSameOrg(resource.data.organizationId) && isManager();
     }
 
-    // Marketing SOPs Collection: Strict organization and role isolation
+    // Marketing SOPs Collection: Strict approved-user + organization and role isolation
     match /marketing_sops/{sopId} {
-      allow read: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-      allow create: if isAuthenticated() && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid) && isManager();
-      allow update: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid)
-        && isManager();
-      allow delete: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && isManager();
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isSameOrg(request.resource.data.organizationId) && isManager();
+      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId) && isManager();
+      allow delete: if isSameOrg(resource.data.organizationId) && isManager();
     }
 
-    // Marketing Activities Collection: Any authenticated staff can log activities
+    // Marketing Activities Collection: Approved staff can log activities
     match /marketing_activities/{activityId} {
-      allow read: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-      allow create: if isAuthenticated() && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow update: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow delete: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isSameOrg(request.resource.data.organizationId);
+      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId);
+      allow delete: if isSameOrg(resource.data.organizationId);
     }
 
-    // Marketing Insights Collection: Strict organization isolation
+    // Marketing Insights Collection: Strict approved-user + organization isolation
     match /marketing_insights/{insightId} {
-      allow read: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
-      allow create: if isAuthenticated() && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow update: if isAuthenticated() 
-        && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid)
-        && (request.resource.data.organizationId == getUserOrgId() || request.resource.data.organizationId == 'org_' + request.auth.uid);
-      allow delete: if isAuthenticated() && (resource.data.organizationId == getUserOrgId() || resource.data.organizationId == 'org_' + request.auth.uid);
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isSameOrg(request.resource.data.organizationId);
+      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId);
+      allow delete: if isSameOrg(resource.data.organizationId);
+    }
+
+    function isValidDocId(docId) {
+      return docId.size() > 0 && docId.size() <= 128 && docId.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function isValidOutreachTemplate(data) {
+      return data.keys().hasAll(['organizationId', 'name', 'category', 'createdBy'])
+        && data.organizationId is string && data.organizationId.size() > 0 && data.organizationId.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.category is string && data.category.size() > 0 && data.category.size() <= 120
+        && data.createdBy is string && data.createdBy.size() > 0 && data.createdBy.size() <= 128
+        && (!('whatsappTemplate' in data) || (data.whatsappTemplate is string && data.whatsappTemplate.size() <= 10000))
+        && (!('emailSubject' in data) || (data.emailSubject is string && data.emailSubject.size() <= 300))
+        && (!('emailBody' in data) || (data.emailBody is string && data.emailBody.size() <= 15000));
+    }
+
+    function isValidOutreachDraft(data) {
+      return data.keys().hasAll(['organizationId', 'userId', 'presetName', 'useCustomWhatsapp', 'useCustomEmail'])
+        && data.organizationId is string && data.organizationId.size() > 0 && data.organizationId.size() <= 128
+        && data.userId is string && data.userId == request.auth.uid
+        && data.presetName is string && data.presetName.size() <= 200
+        && data.useCustomWhatsapp is bool
+        && data.useCustomEmail is bool
+        && (!('whatsappDraft' in data) || (data.whatsappDraft is string && data.whatsappDraft.size() <= 10000))
+        && (!('emailSubjectDraft' in data) || (data.emailSubjectDraft is string && data.emailSubjectDraft.size() <= 300))
+        && (!('emailBodyDraft' in data) || (data.emailBodyDraft is string && data.emailBodyDraft.size() <= 15000));
+    }
+
+    // Outreach Presets Collection: Strict approved-user + organization isolation and field validation
+    match /outreach_templates/{templateId} {
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isValidDocId(templateId)
+        && isSameOrg(request.resource.data.organizationId)
+        && isValidOutreachTemplate(request.resource.data);
+      allow update: if isValidDocId(templateId)
+        && isSameOrg(resource.data.organizationId)
+        && isSameOrg(request.resource.data.organizationId)
+        && isValidOutreachTemplate(request.resource.data);
+      allow delete: if isSameOrg(resource.data.organizationId);
+    }
+
+    // Active Per-User Outreach Drafts: Strict approved-user & organization isolation
+    match /outreach_drafts/{draftId} {
+      allow read: if isSameOrg(resource.data.organizationId)
+        && resource.data.userId == request.auth.uid;
+      allow create: if isValidDocId(draftId)
+        && isSameOrg(request.resource.data.organizationId)
+        && isValidOutreachDraft(request.resource.data);
+      allow update: if isValidDocId(draftId)
+        && isSameOrg(resource.data.organizationId)
+        && resource.data.userId == request.auth.uid
+        && isSameOrg(request.resource.data.organizationId)
+        && isValidOutreachDraft(request.resource.data);
+      allow delete: if isSameOrg(resource.data.organizationId)
+        && resource.data.userId == request.auth.uid;
+    }
+
+    function isValidContactCategory(data) {
+      return data.keys().hasAll(['organizationId', 'name', 'subCategories', 'createdBy'])
+        && data.organizationId is string && data.organizationId.size() > 0 && data.organizationId.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.subCategories is list && data.subCategories.size() <= 50
+        && (data.subCategories.size() == 0 || (data.subCategories[0] is string && data.subCategories[0].size() <= 120))
+        && data.createdBy is string && data.createdBy.size() > 0 && data.createdBy.size() <= 128;
+    }
+
+    // Contact Categories Collection (2-Level Category -> Sub-Category): Strict approved-user + organization isolation
+    match /contact_categories/{categoryId} {
+      allow read: if isSameOrg(resource.data.organizationId);
+      allow create: if isValidDocId(categoryId)
+        && isSameOrg(request.resource.data.organizationId)
+        && isValidContactCategory(request.resource.data);
+      allow update: if isValidDocId(categoryId)
+        && isSameOrg(resource.data.organizationId)
+        && isSameOrg(request.resource.data.organizationId)
+        && isValidContactCategory(request.resource.data);
+      allow delete: if isSameOrg(resource.data.organizationId);
     }
 
     // Deny access to all other document paths by default
@@ -157,5 +285,3 @@ service cloud.firestore {
     }
   }
 }
-
-

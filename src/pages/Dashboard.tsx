@@ -26,11 +26,12 @@ import {
   TrendingUp,
   Sparkles
 } from 'lucide-react';
-import { UserProfile, Business, Activity, ActivityType, Organization } from '../types';
+import { UserProfile, Business, Activity, ActivityType, Organization, ActiveOutreachDraft } from '../types';
 import { businessService } from '../services/businessService';
 import { activityService } from '../services/activityService';
 import { authService } from '../services/authService';
 import { orgService } from '../services/orgService';
+import { outreachTemplateService } from '../services/outreachTemplateService';
 import { 
   calculateLeadHealth, 
   calculateLeadVelocity, 
@@ -77,18 +78,20 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
     nextAction: ''
   });
   const [savingActivity, setSavingActivity] = useState(false);
+  const [activeDraft, setActiveDraft] = useState<ActiveOutreachDraft | null>(null);
 
   const loadDashboardData = async () => {
     if (!user.organizationId) return;
     try {
       setLoading(true);
       setError('');
-      const [bizData, actData, unCount, teamData, orgData] = await Promise.all([
+      const [bizData, actData, unCount, teamData, orgData, draftData] = await Promise.all([
         businessService.getBusinesses(user.organizationId),
         activityService.getActivities(user.organizationId),
         businessService.getUnsyncedCount(user.organizationId),
         authService.getTeamMembers(user.organizationId),
-        orgService.getOrganization(user.organizationId)
+        orgService.getOrganization(user.organizationId),
+        user.uid ? outreachTemplateService.getActiveDraft(user.organizationId, user.uid) : Promise.resolve(null)
       ]);
 
       setBusinesses(bizData);
@@ -96,6 +99,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
       setUnsyncedCount(unCount);
       setTeamMembers(teamData);
       setOrganization(orgData);
+      if (draftData) setActiveDraft(draftData);
     } catch (err: any) {
       console.error('Error loading dashboard data:', err);
       setError(err.message || 'Failed to connect to database.');
@@ -106,7 +110,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
 
   useEffect(() => {
     loadDashboardData();
-  }, [user.organizationId]);
+  }, [user.organizationId, user.uid]);
 
   const handleSyncToCloud = async () => {
     if (!user.organizationId) return;
@@ -1293,7 +1297,32 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
                             email={biz.email}
                             contactPerson={biz.contactPerson}
                             companyName={biz.companyName}
+                            industry={biz.industry}
+                            city={biz.city}
                             leadStatus={biz.status}
+                            activeDraft={activeDraft}
+                            onUpdateActiveDraft={async (updates) => {
+                              if (!user.uid) return;
+                              const next: ActiveOutreachDraft = {
+                                ...(activeDraft || {
+                                  organizationId: user.organizationId,
+                                  userId: user.uid,
+                                  presetName: 'Custom Batch Draft',
+                                  useCustomWhatsapp: false,
+                                  whatsappDraft: '',
+                                  useCustomEmail: false,
+                                  emailSubjectDraft: '',
+                                  emailBodyDraft: '',
+                                  updatedAt: new Date().toISOString()
+                                }),
+                                ...updates,
+                                organizationId: user.organizationId,
+                                userId: user.uid,
+                                updatedAt: new Date().toISOString()
+                              };
+                              const saved = await outreachTemplateService.saveActiveDraft(next);
+                              setActiveDraft(saved);
+                            }}
                             onLogActivity={() => setSelectedBizForActivity(biz)}
                             onBusinessUpdated={(bizId, updates) => {
                               setBusinesses(prev => prev.map(b => b.id === bizId ? { ...b, ...updates } : b));

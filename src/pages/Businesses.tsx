@@ -24,17 +24,28 @@ import {
   Flame,
   UserCheck,
   CheckSquare,
-  Square
+  Square,
+  Layers,
+  RotateCcw,
+  FolderTree,
+  ChevronRight,
+  FolderPlus,
+  Check,
+  X
 } from 'lucide-react';
-import { UserProfile, Business, BusinessStatus, Activity, ActivityType } from '../types';
+import { UserProfile, Business, BusinessStatus, Activity, ActivityType, ActiveOutreachDraft, OutreachPreset, ContactCategory } from '../types';
 import { businessService } from '../services/businessService';
 import { activityService } from '../services/activityService';
 import { authService } from '../services/authService';
+import { outreachTemplateService, createDefaultActiveDraft, STARTER_CATEGORY_PRESETS } from '../services/outreachTemplateService';
+import { categoryService, buildMergedCategories } from '../services/categoryService';
 import { calculateLeadHealth, exportBusinessesToCSV, calculateLeadVelocity, LeadHealthStatus, getTeamPerformanceMetrics } from '../services/intelligenceService';
 import { Modal } from '../components/Modal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { CommunicationQuickActions } from '../components/CommunicationQuickActions';
 import { QuickActivityModal } from '../components/QuickActivityModal';
+import { OutreachDraftModal } from '../components/OutreachDraftModal';
+import { CategoryManagerModal } from '../components/CategoryManagerModal';
 import { OmnichannelTouchBar, getLeadOutreachSummary } from '../components/OmnichannelTouchBar';
 import { Download, ShieldAlert, HeartPulse, Hash } from 'lucide-react';
 
@@ -114,6 +125,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [industryFilter, setIndustryFilter] = useState<string>('All');
+  const [subCategoryFilter, setSubCategoryFilter] = useState<string>('All');
   const [temperatureFilter, setTemperatureFilter] = useState<string>('All');
   const [telecallerFilter, setTelecallerFilter] = useState<string>('All');
   const [salespersonFilter, setSalespersonFilter] = useState<string>('All');
@@ -140,10 +152,29 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
   });
   const [customTagInput, setCustomTagInput] = useState<string>('');
 
+  // Two-Level Categories State
+  const [storedCategories, setStoredCategories] = useState<ContactCategory[]>(() => {
+    try {
+      const raw = localStorage.getItem('krg_contact_categories_store');
+      const parsed = raw ? (JSON.parse(raw) as ContactCategory[]) : [];
+      return parsed.filter(c => c.organizationId === user.organizationId);
+    } catch {
+      return [];
+    }
+  });
+  const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState(false);
+  const [quickAddSubName, setQuickAddSubName] = useState('');
+  const [showQuickAddSub, setShowQuickAddSub] = useState(false);
+  const [inlineCatBizId, setInlineCatBizId] = useState<string | null>(null);
+  const [inlineCatVal, setInlineCatVal] = useState('');
+  const [inlineSubVal, setInlineSubVal] = useState('');
+
   // Bulk Selection & Assignment State
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkTelecaller, setBulkTelecaller] = useState('');
   const [bulkSalesperson, setBulkSalesperson] = useState('');
+  const [bulkCategory, setBulkCategory] = useState('');
+  const [bulkSubCategory, setBulkSubCategory] = useState('');
   const [bulkAssigning, setBulkAssigning] = useState(false);
 
   // Quick Activity Modal Target
@@ -155,6 +186,13 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
+  const [isDraftModalOpen, setIsDraftModalOpen] = useState(false);
+
+  // Batch Outreach Draft & Category Presets
+  const [activeDraft, setActiveDraft] = useState<ActiveOutreachDraft>(() =>
+    createDefaultActiveDraft(user.organizationId || 'org_default', user.uid || 'user')
+  );
+  const [outreachPresets, setOutreachPresets] = useState<OutreachPreset[]>([]);
 
   // Selected Business for View/Edit/Delete
   const [selectedBusiness, setSelectedBusiness] = useState<Business | null>(null);
@@ -162,12 +200,15 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
   const [loadingActivities, setLoadingActivities] = useState(false);
 
   // Form States
+  const [customCategoryInForm, setCustomCategoryInForm] = useState(false);
+  const [customSubInForm, setCustomSubInForm] = useState(false);
   const [formData, setFormData] = useState({
     companyName: '',
     contactPerson: '',
     mobile: '',
     email: '',
-    industry: 'Technology',
+    industry: 'Technology & Services',
+    subCategory: '',
     city: '',
     status: 'NEW' as BusinessStatus,
     temperature: 'WARM' as 'HOT' | 'WARM' | 'COLD',
@@ -244,6 +285,81 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
     loadBusinesses();
   }, [user.organizationId]);
 
+  useEffect(() => {
+    if (!user.organizationId || !user.uid) return;
+    let mounted = true;
+    (async () => {
+      try {
+        const [draft, presets, cats] = await Promise.all([
+          outreachTemplateService.getActiveDraft(user.organizationId, user.uid),
+          outreachTemplateService.getPresets(user.organizationId),
+          categoryService.getCategories(user.organizationId)
+        ]);
+        if (mounted) {
+          setActiveDraft(draft);
+          setOutreachPresets(presets);
+          setStoredCategories(cats);
+        }
+      } catch (e) {
+        console.warn('Failed loading outreach draft/presets/categories:', e);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [user.organizationId, user.uid]);
+
+  const handleApplyActiveDraft = async (nextDraft: ActiveOutreachDraft) => {
+    const saved = await outreachTemplateService.saveActiveDraft(nextDraft);
+    setActiveDraft(saved);
+    setSuccessMessage(`Outreach draft "${saved.presetName}" is now active for your next contacts.`);
+    setTimeout(() => setSuccessMessage(''), 4000);
+  };
+
+  const handleQuickUpdateDraft = async (updates: Partial<ActiveOutreachDraft>) => {
+    const merged: ActiveOutreachDraft = {
+      ...activeDraft,
+      ...updates,
+      organizationId: user.organizationId,
+      userId: user.uid,
+      updatedAt: new Date().toISOString()
+    };
+    const saved = await outreachTemplateService.saveActiveDraft(merged);
+    setActiveDraft(saved);
+  };
+
+  const handleResetActiveDraft = async () => {
+    const reset = await outreachTemplateService.resetActiveDraft(user.organizationId, user.uid);
+    setActiveDraft(reset);
+    setSuccessMessage('Reset outreach messages back to Fixed KRGONE Default Templates.');
+    setTimeout(() => setSuccessMessage(''), 3500);
+  };
+
+  const handleSaveOutreachPreset = async (presetInput: {
+    id?: string;
+    name: string;
+    category: string;
+    whatsappTemplate: string;
+    emailSubject: string;
+    emailBody: string;
+  }) => {
+    const saved = await outreachTemplateService.savePreset({
+      ...presetInput,
+      organizationId: user.organizationId,
+      createdBy: user.uid
+    });
+    setOutreachPresets((prev) => {
+      const filtered = prev.filter((p) => p.id !== saved.id);
+      return [saved, ...filtered];
+    });
+    return saved;
+  };
+
+  const handleDeleteOutreachPreset = async (presetId: string) => {
+    await outreachTemplateService.deletePreset(presetId);
+    setOutreachPresets((prev) => prev.filter((p) => p.id !== presetId));
+  };
+
   // Handle URL Query Params on mount/change (e.g., ?unassigned=true, ?health=AT_RISK, etc.)
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -270,16 +386,44 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
     if (params.get('staleHot') === 'true') setStaleHotFilter(true);
     if (params.get('filter') === 'overdue') setFollowUpFilter('Overdue');
     if (params.get('filter') === 'today') setFollowUpFilter('Today');
+    if (params.get('category')) {
+      setIndustryFilter(params.get('category')!);
+      setSubCategoryFilter('All');
+    }
+    if (params.get('subCategory')) {
+      setSubCategoryFilter(params.get('subCategory')!);
+    }
   }, [location.search]);
 
-  // Extract unique industries for filter
-  const industries = useMemo(() => {
-    const set = new Set<string>();
-    businesses.forEach(b => {
-      if (b.industry) set.add(b.industry);
-    });
-    return Array.from(set);
-  }, [businesses]);
+  // Merged Two-Level Categories (Level 1 Category -> Level 2 Sub-Category)
+  const categories = useMemo(() => {
+    return buildMergedCategories(
+      storedCategories,
+      businesses,
+      user.organizationId || 'org_default',
+      user.uid || 'user'
+    );
+  }, [storedCategories, businesses, user.organizationId, user.uid]);
+
+  const getSubCategoriesForCategory = (catName: string): string[] => {
+    const match = categories.find((c) => c.name.toLowerCase() === (catName || '').trim().toLowerCase());
+    return match ? match.subCategories : [];
+  };
+
+  // Persist starter taxonomy on first edit so starter categories remain intact
+  const ensureStoredTaxonomy = async (): Promise<ContactCategory[]> => {
+    if (storedCategories.length > 0) return storedCategories;
+    const seeded = await categoryService.initializeDefaultsForOrg(
+      categories,
+      user.organizationId || 'org_default',
+      user.uid || 'user'
+    );
+    setStoredCategories(seeded);
+    return seeded;
+  };
+
+  // Extract category names for dropdown filters
+  const industries = useMemo(() => categories.map((c) => c.name), [categories]);
 
   // Extract unique tags for filter
   const allTags = useMemo(() => {
@@ -353,6 +497,88 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       setError('Failed bulk assignment: ' + err.message);
     } finally {
       setBulkAssigning(false);
+    }
+  };
+
+  const handleBulkMoveCategory = async () => {
+    if (selectedIds.length === 0 || !bulkCategory) return;
+    try {
+      setBulkAssigning(true);
+      setError('');
+      const cleanSub = bulkSubCategory === '__NONE__' ? '' : bulkSubCategory;
+      await businessService.batchUpdateCategory(selectedIds, bulkCategory, cleanSub);
+      setBusinesses((prev) =>
+        prev.map((b) =>
+          b.id && selectedIds.includes(b.id)
+            ? { ...b, industry: bulkCategory, subCategory: cleanSub }
+            : b
+        )
+      );
+      setSuccessMessage(
+        `Moved ${selectedIds.length} contact(s) to ${bulkCategory}${cleanSub ? ` → ${cleanSub}` : ''}.`
+      );
+      setTimeout(() => setSuccessMessage(''), 4000);
+      setSelectedIds([]);
+      setBulkCategory('');
+      setBulkSubCategory('');
+    } catch (err: any) {
+      console.error('Failed bulk category move:', err);
+      setError('Failed moving contacts: ' + err.message);
+    } finally {
+      setBulkAssigning(false);
+    }
+  };
+
+  const handleInlineCategorySave = async (bizId: string) => {
+    const cleanCat = (inlineCatVal || 'General').trim() || 'General';
+    const cleanSub = (inlineSubVal || '').trim();
+    try {
+      await businessService.updateBusiness(bizId, {
+        industry: cleanCat,
+        subCategory: cleanSub
+      });
+      setBusinesses((prev) =>
+        prev.map((b) =>
+          b.id === bizId ? { ...b, industry: cleanCat, subCategory: cleanSub } : b
+        )
+      );
+      setInlineCatBizId(null);
+      showSuccess(`Updated category to ${cleanCat}${cleanSub ? ` → ${cleanSub}` : ''}`);
+    } catch (err: any) {
+      alert('Failed updating category: ' + err.message);
+    }
+  };
+
+  const handleQuickAddSubCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = quickAddSubName.trim();
+    if (!trimmed || industryFilter === 'All') return;
+    try {
+      const baseList = await ensureStoredTaxonomy();
+      const targetCat =
+        baseList.find((c) => c.name.toLowerCase() === industryFilter.toLowerCase()) ||
+        categories.find((c) => c.name.toLowerCase() === industryFilter.toLowerCase());
+      if (!targetCat) return;
+      if (targetCat.subCategories.some((s) => s.toLowerCase() === trimmed.toLowerCase())) {
+        setSubCategoryFilter(trimmed);
+        setQuickAddSubName('');
+        setShowQuickAddSub(false);
+        return;
+      }
+      const saved = await categoryService.saveCategory({
+        ...targetCat,
+        subCategories: [...targetCat.subCategories, trimmed]
+      });
+      setStoredCategories((prev) => {
+        const filtered = prev.filter((c) => c.id !== saved.id && c.name.toLowerCase() !== saved.name.toLowerCase());
+        return [...filtered, saved].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+      });
+      setSubCategoryFilter(trimmed);
+      setQuickAddSubName('');
+      setShowQuickAddSub(false);
+      showSuccess(`Added sub-category "${trimmed}" under ${targetCat.name}.`);
+    } catch (err: any) {
+      alert('Failed adding sub-category: ' + err.message);
     }
   };
 
@@ -449,14 +675,24 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
         (b.contactPerson || '').toLowerCase().includes(query) ||
         (b.mobile || '').toLowerCase().includes(query) ||
         (b.email || '').toLowerCase().includes(query) ||
-        (b.city || '').toLowerCase().includes(query);
+        (b.city || '').toLowerCase().includes(query) ||
+        (b.industry || '').toLowerCase().includes(query) ||
+        (b.subCategory || '').toLowerCase().includes(query);
 
       // Status Filter
       const bStatus = (b.status || 'NEW').toUpperCase();
       const matchesStatus = statusFilter === 'All' || bStatus === statusFilter.toUpperCase();
 
-      // Industry Filter
-      const matchesIndustry = industryFilter === 'All' || b.industry === industryFilter;
+      // Category (Level 1) & Sub-Category (Level 2) Filters
+      const matchesIndustry =
+        industryFilter === 'All' ||
+        (b.industry || 'General').trim().toLowerCase() === industryFilter.trim().toLowerCase();
+
+      const matchesSubCategory =
+        subCategoryFilter === 'All' ||
+        (subCategoryFilter === '__NONE__'
+          ? !(b.subCategory || '').trim()
+          : (b.subCategory || '').trim().toLowerCase() === subCategoryFilter.trim().toLowerCase());
 
       // Temperature / My Leads Filter
       let matchesTemp = true;
@@ -566,18 +802,21 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
         matchesUpcoming = !!(b.nextFollowUpDate && b.nextFollowUpDate > todayStr && b.status !== 'WON' && b.status !== 'Won' && b.status !== 'LOST' && b.status !== 'Lost');
       }
 
-      return matchesChannel && matchesSearch && matchesStatus && matchesIndustry && matchesTemp && matchesTelecaller && matchesSalesperson && matchesHealth && matchesTag && matchesStuck && matchesStaleHot && matchesFollowUp && matchesPeriod && matchesAssignedOnly && matchesNoFollowUp && matchesUpcoming;
+      return matchesChannel && matchesSearch && matchesStatus && matchesIndustry && matchesSubCategory && matchesTemp && matchesTelecaller && matchesSalesperson && matchesHealth && matchesTag && matchesStuck && matchesStaleHot && matchesFollowUp && matchesPeriod && matchesAssignedOnly && matchesNoFollowUp && matchesUpcoming;
     });
-  }, [businesses, searchQuery, statusFilter, industryFilter, temperatureFilter, telecallerFilter, salespersonFilter, leadHealthAndVelocityMap, leadOutreachMap, channelFilter, tagFilter, stuckFilter, staleHotFilter, followUpFilter, periodFilter, assignedOnlyFilter, noFollowUpFilter, upcomingFilter, user]);
+  }, [businesses, searchQuery, statusFilter, industryFilter, subCategoryFilter, temperatureFilter, telecallerFilter, salespersonFilter, leadHealthAndVelocityMap, leadOutreachMap, channelFilter, tagFilter, stuckFilter, staleHotFilter, followUpFilter, periodFilter, assignedOnlyFilter, noFollowUpFilter, upcomingFilter, user]);
 
   // Open Add Modal
   const handleOpenAdd = () => {
+    setCustomCategoryInForm(false);
+    setCustomSubInForm(false);
     setFormData({
       companyName: '',
       contactPerson: '',
       mobile: '',
       email: '',
-      industry: 'Technology',
+      industry: industryFilter !== 'All' ? industryFilter : (categories[0]?.name || 'General'),
+      subCategory: subCategoryFilter !== 'All' && subCategoryFilter !== '__NONE__' ? subCategoryFilter : '',
       city: '',
       status: 'NEW' as BusinessStatus,
       temperature: 'WARM',
@@ -595,12 +834,15 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
   // Open Edit Modal
   const handleOpenEdit = (biz: Business) => {
     setSelectedBusiness(biz);
+    setCustomCategoryInForm(false);
+    setCustomSubInForm(false);
     setFormData({
       companyName: biz.companyName,
       contactPerson: biz.contactPerson || '',
       mobile: biz.mobile || '',
       email: biz.email || '',
       industry: biz.industry || 'General',
+      subCategory: biz.subCategory || '',
       city: biz.city || '',
       status: biz.status || 'NEW',
       temperature: biz.temperature || 'WARM',
@@ -638,6 +880,38 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
     setIsDeleteModalOpen(true);
   };
 
+  const syncCustomCategoryIfNeeded = async (catName: string, subName: string) => {
+    const cleanCat = (catName || 'General').trim() || 'General';
+    const cleanSub = (subName || '').trim();
+    const existing = categories.find((c) => c.name.toLowerCase() === cleanCat.toLowerCase());
+    if (!existing || (cleanSub && !existing.subCategories.some((s) => s.toLowerCase() === cleanSub.toLowerCase()))) {
+      try {
+        const baseList = await ensureStoredTaxonomy();
+        const target = baseList.find((c) => c.name.toLowerCase() === cleanCat.toLowerCase());
+        const saved = await categoryService.saveCategory({
+          id: target?.id,
+          organizationId: user.organizationId || 'org_default',
+          name: target ? target.name : cleanCat,
+          subCategories: target
+            ? cleanSub
+              ? [...target.subCategories, cleanSub]
+              : target.subCategories
+            : cleanSub
+            ? [cleanSub]
+            : [],
+          sortOrder: target?.sortOrder ?? baseList.length,
+          createdBy: user.uid || 'user'
+        });
+        setStoredCategories((prev) => {
+          const rest = prev.filter((c) => c.id !== saved.id && c.name.toLowerCase() !== saved.name.toLowerCase());
+          return [...rest, saved].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+        });
+      } catch (e) {
+        console.warn('Could not persist custom category taxonomy:', e);
+      }
+    }
+  };
+
   // Save New Business
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -645,13 +919,16 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
 
     try {
       setSaving(true);
+      const cleanCat = (formData.industry || 'General').trim() || 'General';
+      const cleanSub = (formData.subCategory || '').trim();
       const newBiz = await businessService.addBusiness({
         organizationId: user.organizationId,
         companyName: formData.companyName,
         contactPerson: formData.contactPerson,
         mobile: formData.mobile,
         email: formData.email,
-        industry: formData.industry,
+        industry: cleanCat,
+        subCategory: cleanSub,
         city: formData.city,
         status: formData.status,
         temperature: formData.temperature,
@@ -666,6 +943,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
         updatedAt: new Date().toISOString()
       });
 
+      await syncCustomCategoryIfNeeded(cleanCat, cleanSub);
       setBusinesses(prev => [newBiz, ...prev]);
       setIsAddModalOpen(false);
       showSuccess('Business created successfully!');
@@ -684,12 +962,15 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
 
     try {
       setSaving(true);
+      const cleanCat = (formData.industry || 'General').trim() || 'General';
+      const cleanSub = (formData.subCategory || '').trim();
       await businessService.updateBusiness(selectedBusiness.id, {
         companyName: formData.companyName,
         contactPerson: formData.contactPerson,
         mobile: formData.mobile,
         email: formData.email,
-        industry: formData.industry,
+        industry: cleanCat,
+        subCategory: cleanSub,
         city: formData.city,
         status: formData.status,
         temperature: formData.temperature,
@@ -702,9 +983,12 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
         expectedClosureDate: formData.expectedClosureDate || null
       });
 
+      await syncCustomCategoryIfNeeded(cleanCat, cleanSub);
       setBusinesses(prev => prev.map(b => b.id === selectedBusiness.id ? {
         ...b,
         ...formData,
+        industry: cleanCat,
+        subCategory: cleanSub,
         dealValue: formData.dealValue !== '' ? Number(formData.dealValue) : undefined,
         expectedClosureDate: formData.expectedClosureDate || undefined,
         updatedAt: new Date().toISOString()
@@ -805,6 +1089,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
     setTagFilter('All');
     setFollowUpFilter('All');
     setIndustryFilter('All');
+    setSubCategoryFilter('All');
     setStuckFilter(false);
     setStaleHotFilter(false);
     setPeriodFilter('All');
@@ -850,6 +1135,24 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
             title="Refresh from Cloud Database"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsDraftModalOpen(true)}
+            className={`inline-flex items-center justify-center space-x-2 px-3.5 py-2.5 font-bold text-xs rounded-xl shadow-xs transition-all cursor-pointer border ${
+              activeDraft.useCustomWhatsapp || activeDraft.useCustomEmail
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-300'
+            }`}
+            title="Customize batch WhatsApp & Email outreach draft or load a category preset"
+          >
+            <Layers className="w-4 h-4" />
+            <span>
+              {activeDraft.useCustomWhatsapp || activeDraft.useCustomEmail
+                ? `Draft: ${activeDraft.presetName}`
+                : 'Outreach Draft & Presets'}
+            </span>
           </button>
 
           <button
@@ -1044,13 +1347,16 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
             <option value="Overdue">🚨 Overdue</option>
           </select>
 
-          {/* Industry Filter */}
+          {/* Category (Level 1) Filter */}
           <select
             value={industryFilter}
-            onChange={(e) => setIndustryFilter(e.target.value)}
+            onChange={(e) => {
+              setIndustryFilter(e.target.value);
+              setSubCategoryFilter('All');
+            }}
             className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
-            <option value="All">All Industries</option>
+            <option value="All">All Categories</option>
             {industries.map(ind => (
               <option key={ind} value={ind}>{ind}</option>
             ))}
@@ -1182,6 +1488,50 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
               >
                 <UserCheck className="w-3.5 h-3.5" />
                 <span>{bulkAssigning ? 'Assigning...' : 'ASSIGN SELECTED'}</span>
+              </button>
+            </div>
+
+            {/* Bulk Move Category -> Sub-Category Controls */}
+            <div className="flex flex-wrap items-center gap-2 border-r border-slate-800 pr-3 mr-1">
+              <select
+                value={bulkCategory}
+                onChange={(e) => {
+                  setBulkCategory(e.target.value);
+                  setBulkSubCategory('');
+                }}
+                className="bg-slate-800 text-white border border-slate-700 text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="">-- Move to Category --</option>
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.name}>
+                    📁 {cat.name}
+                  </option>
+                ))}
+              </select>
+
+              {bulkCategory && (
+                <select
+                  value={bulkSubCategory}
+                  onChange={(e) => setBulkSubCategory(e.target.value)}
+                  className="bg-slate-800 text-white border border-slate-700 text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="__NONE__">-- No Sub-Category --</option>
+                  {getSubCategoriesForCategory(bulkCategory).map((sub) => (
+                    <option key={sub} value={sub}>
+                      ↳ {sub}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                onClick={handleBulkMoveCategory}
+                disabled={bulkAssigning || !bulkCategory}
+                className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-extrabold px-3 py-1.5 rounded-lg shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
+              >
+                <FolderTree className="w-3.5 h-3.5" />
+                <span>MOVE CATEGORY</span>
               </button>
             </div>
 
@@ -1910,6 +2260,289 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
             </div>
           </div>
 
+          {/* Active Batch Outreach Draft Bar */}
+          <div className={`px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2.5 ${
+            activeDraft.useCustomWhatsapp || activeDraft.useCustomEmail
+              ? 'bg-emerald-50/70 border-emerald-200'
+              : 'bg-slate-50/70 border-slate-200/80'
+          }`}>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className={`inline-flex items-center space-x-1.5 font-bold ${
+                activeDraft.useCustomWhatsapp || activeDraft.useCustomEmail ? 'text-emerald-900' : 'text-slate-700'
+              }`}>
+                <Layers className={`w-3.5 h-3.5 ${
+                  activeDraft.useCustomWhatsapp || activeDraft.useCustomEmail ? 'text-emerald-600' : 'text-slate-500'
+                }`} />
+                <span>
+                  {activeDraft.useCustomWhatsapp || activeDraft.useCustomEmail
+                    ? `Active Batch Draft: ${activeDraft.presetName}`
+                    : 'Outreach Mode: Fixed KRGONE Templates (Cold / Follow-up)'}
+                </span>
+              </span>
+
+              {activeDraft.useCustomWhatsapp && (
+                <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                  WhatsApp Custom Draft Armed
+                </span>
+              )}
+              {activeDraft.useCustomEmail && (
+                <span className="px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold">
+                  Email Custom Draft Armed
+                </span>
+              )}
+              {!(activeDraft.useCustomWhatsapp || activeDraft.useCustomEmail) && (
+                <span className="text-[11px] text-slate-500">
+                  Unnamed contacts default to <strong>Sir</strong>. Update draft once for category outreach (Used Car Dealers, Hospitals, Schools).
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                onClick={() => setIsDraftModalOpen(true)}
+                className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 shadow-2xs cursor-pointer transition-colors"
+              >
+                {activeDraft.useCustomWhatsapp || activeDraft.useCustomEmail ? 'Edit / Switch Category Draft' : 'Customize Outreach Draft'}
+              </button>
+              {(activeDraft.useCustomWhatsapp || activeDraft.useCustomEmail) && (
+                <button
+                  type="button"
+                  onClick={handleResetActiveDraft}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 flex items-center space-x-1 cursor-pointer transition-colors"
+                  title="Return to fixed Cold & Follow-up templates"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Defaults</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* TWO-LEVEL CATEGORY -> SUB-CATEGORY EXPLORER */}
+          <div className="px-5 py-3 border-b border-slate-200 bg-white space-y-2.5">
+            {/* Level 1: Categories */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1 flex items-center space-x-1">
+                  <FolderTree className="w-3 h-3 text-blue-600" />
+                  <span>Categories:</span>
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIndustryFilter('All');
+                    setSubCategoryFilter('All');
+                    setShowQuickAddSub(false);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 cursor-pointer ${
+                    industryFilter === 'All'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>All</span>
+                  <span className={`px-1.5 rounded-full text-[10px] ${industryFilter === 'All' ? 'bg-blue-700 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                    {businesses.length}
+                  </span>
+                </button>
+
+                {categories.map((cat) => {
+                  const catCount = businesses.filter(
+                    (b) => (b.industry || 'General').trim().toLowerCase() === cat.name.trim().toLowerCase()
+                  ).length;
+                  const isActive = industryFilter.toLowerCase() === cat.name.toLowerCase();
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setIndustryFilter(cat.name);
+                        setSubCategoryFilter('All');
+                        setShowQuickAddSub(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 cursor-pointer ${
+                        isActive
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'bg-slate-50 text-slate-700 border border-slate-200 hover:bg-blue-50 hover:border-blue-200'
+                      }`}
+                    >
+                      <span>{cat.name}</span>
+                      <span className={`px-1.5 rounded-full text-[10px] ${isActive ? 'bg-blue-700 text-white' : 'bg-slate-200/80 text-slate-600'}`}>
+                        {catCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsCategoryManagerOpen(true)}
+                className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 flex items-center space-x-1.5 cursor-pointer transition-colors shrink-0"
+                title="Add, rename, or delete Categories and Sub-Categories"
+              >
+                <Edit3 className="w-3 h-3 text-blue-600" />
+                <span>Edit Categories</span>
+              </button>
+            </div>
+
+            {/* Level 2: Sub-Categories (Shown when a Level 1 Category is selected) */}
+            {industryFilter !== 'All' && (() => {
+              const catObj = categories.find((c) => c.name.toLowerCase() === industryFilter.toLowerCase());
+              const subs = catObj?.subCategories || [];
+              const catContacts = businesses.filter(
+                (b) => (b.industry || 'General').trim().toLowerCase() === industryFilter.trim().toLowerCase()
+              );
+              const unassignedSubCount = catContacts.filter((b) => !(b.subCategory || '').trim()).length;
+
+              // Find matching outreach preset for current Sub-Category or Category
+              const targetTerm = (subCategoryFilter !== 'All' && subCategoryFilter !== '__NONE__' ? subCategoryFilter : industryFilter).toLowerCase();
+              const allAvailablePresets = [...outreachPresets, ...STARTER_CATEGORY_PRESETS];
+              const matchingPreset = allAvailablePresets.find((p) => {
+                const pCat = (p.category || '').toLowerCase();
+                const pName = (p.name || '').toLowerCase();
+                return (
+                  pCat === targetTerm ||
+                  pCat.includes(targetTerm) ||
+                  targetTerm.includes(pCat) ||
+                  pName.includes(targetTerm)
+                );
+              });
+
+              return (
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-indigo-50/40 -mx-5 px-5 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 mr-1 flex items-center space-x-1">
+                      <ChevronRight className="w-3 h-3" />
+                      <span>{industryFilter} Sub-Categories:</span>
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => setSubCategoryFilter('All')}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center space-x-1 cursor-pointer ${
+                        subCategoryFilter === 'All'
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'bg-white text-indigo-800 border border-indigo-200 hover:bg-indigo-50'
+                      }`}
+                    >
+                      <span>All in {industryFilter}</span>
+                      <span className={`px-1.5 rounded-full text-[10px] ${subCategoryFilter === 'All' ? 'bg-indigo-700 text-white' : 'bg-indigo-100 text-indigo-700'}`}>
+                        {catContacts.length}
+                      </span>
+                    </button>
+
+                    {subs.map((sub) => {
+                      const subCount = catContacts.filter(
+                        (b) => (b.subCategory || '').trim().toLowerCase() === sub.trim().toLowerCase()
+                      ).length;
+                      const isSubActive = subCategoryFilter.toLowerCase() === sub.toLowerCase();
+                      return (
+                        <button
+                          key={sub}
+                          type="button"
+                          onClick={() => setSubCategoryFilter(sub)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center space-x-1 cursor-pointer ${
+                            isSubActive
+                              ? 'bg-indigo-600 text-white shadow-xs'
+                              : 'bg-white text-slate-700 border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/60'
+                          }`}
+                        >
+                          <span>{sub}</span>
+                          <span className={`px-1.5 rounded-full text-[10px] ${isSubActive ? 'bg-indigo-700 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                            {subCount}
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    {unassignedSubCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSubCategoryFilter('__NONE__')}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center space-x-1 cursor-pointer ${
+                          subCategoryFilter === '__NONE__'
+                            ? 'bg-slate-700 text-white shadow-xs'
+                            : 'bg-white text-slate-500 border border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>Unspecified</span>
+                        <span className={`px-1.5 rounded-full text-[10px] ${subCategoryFilter === '__NONE__' ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                          {unassignedSubCount}
+                        </span>
+                      </button>
+                    )}
+
+                    {showQuickAddSub ? (
+                      <form onSubmit={handleQuickAddSubCategory} className="inline-flex items-center space-x-1 ml-1">
+                        <input
+                          type="text"
+                          value={quickAddSubName}
+                          onChange={(e) => setQuickAddSubName(e.target.value)}
+                          placeholder="Sub-category name..."
+                          autoFocus
+                          className="px-2 py-1 text-xs bg-white border border-indigo-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 w-40 font-semibold"
+                        />
+                        <button
+                          type="submit"
+                          className="p-1 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 cursor-pointer"
+                          title="Save sub-category"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowQuickAddSub(false);
+                            setQuickAddSubName('');
+                          }}
+                          className="p-1 bg-slate-200 text-slate-600 rounded-md hover:bg-slate-300 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowQuickAddSub(true)}
+                        className="px-2 py-1 rounded-lg text-[11px] font-bold text-indigo-700 bg-white border border-dashed border-indigo-300 hover:bg-indigo-50 flex items-center space-x-1 cursor-pointer"
+                      >
+                        <FolderPlus className="w-3 h-3" />
+                        <span>+ Add Sub-Category</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {matchingPreset && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleApplyActiveDraft({
+                          organizationId: user.organizationId || 'org_default',
+                          userId: user.uid || 'user',
+                          presetId: matchingPreset.id,
+                          presetName: matchingPreset.name,
+                          useCustomWhatsapp: true,
+                          whatsappDraft: matchingPreset.whatsappTemplate,
+                          useCustomEmail: true,
+                          emailSubjectDraft: matchingPreset.emailSubject,
+                          emailBodyDraft: matchingPreset.emailBody,
+                          updatedAt: new Date().toISOString()
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs cursor-pointer transition-colors shrink-0"
+                      title="Arm this category's WhatsApp & Email outreach draft for one-click sending"
+                    >
+                      Load "{matchingPreset.category}" Outreach Draft
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+
           {/* Omnichannel Channel Outreach Quick Filter Bar */}
           <div className="px-5 py-2.5 border-b border-slate-200/80 bg-slate-50/40 flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -2070,7 +2703,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                     <th className="px-4 py-3.5">Email</th>
                     <th className="px-4 py-3.5">Outreach Channels (✉️ 💬 📞)</th>
                     <th className="px-4 py-3.5">City</th>
-                    <th className="px-4 py-3.5">Industry</th>
+                    <th className="px-4 py-3.5">Category / Sub-Category</th>
                     <th className="px-4 py-3.5 text-right">Actions</th>
                   </tr>
                 )}
@@ -2101,9 +2734,70 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                       <>
                         <td className="px-4 py-3.5">
                           <p className="font-bold text-slate-900">{biz.companyName}</p>
-                          <p className="text-[11px] text-slate-500 flex items-center mt-0.5">
-                            {biz.city ? `${biz.city} • ` : ''}{biz.industry || 'General'}
-                          </p>
+                          {inlineCatBizId === biz.id ? (
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              <select
+                                value={inlineCatVal}
+                                onChange={(e) => {
+                                  setInlineCatVal(e.target.value);
+                                  setInlineSubVal('');
+                                }}
+                                className="px-1.5 py-0.5 text-[10px] font-bold bg-white border border-blue-300 rounded"
+                              >
+                                {categories.map((c) => (
+                                  <option key={c.id} value={c.name}>{c.name}</option>
+                                ))}
+                              </select>
+                              <select
+                                value={inlineSubVal}
+                                onChange={(e) => setInlineSubVal(e.target.value)}
+                                className="px-1.5 py-0.5 text-[10px] font-bold bg-white border border-indigo-300 rounded"
+                              >
+                                <option value="">-- No Sub-Category --</option>
+                                {getSubCategoriesForCategory(inlineCatVal).map((s) => (
+                                  <option key={s} value={s}>{s}</option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => biz.id && handleInlineCategorySave(biz.id)}
+                                className="p-0.5 bg-emerald-600 text-white rounded hover:bg-emerald-700 cursor-pointer"
+                                title="Save"
+                              >
+                                <Check className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInlineCatBizId(null)}
+                                className="p-0.5 bg-slate-200 text-slate-600 rounded hover:bg-slate-300 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1 mt-0.5">
+                              {biz.city && <span>{biz.city} •</span>}
+                              <span className="font-semibold text-slate-700">{biz.industry || 'General'}</span>
+                              {biz.subCategory && (
+                                <span className="inline-flex items-center px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-bold">
+                                  → {biz.subCategory}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!biz.id) return;
+                                  setInlineCatBizId(biz.id);
+                                  setInlineCatVal(biz.industry || 'General');
+                                  setInlineSubVal(biz.subCategory || '');
+                                }}
+                                title="Quick-edit Category & Sub-Category"
+                                className="p-0.5 text-slate-400 hover:text-blue-600 rounded cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
                           {biz.dealValue !== undefined && biz.dealValue !== null && biz.dealValue !== 0 && (
                             <div className="mt-1 flex items-center text-[10px] text-emerald-700 font-extrabold bg-emerald-50 px-1.5 py-0.5 rounded w-fit border border-emerald-100">
                               <span>₹{biz.dealValue.toLocaleString('en-IN')}</span>
@@ -2192,7 +2886,12 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                             email={biz.email}
                             contactPerson={biz.contactPerson}
                             companyName={biz.companyName}
+                            industry={biz.subCategory || biz.industry}
+                            city={biz.city}
                             leadStatus={biz.status}
+                            activeDraft={activeDraft}
+                            onUpdateActiveDraft={handleQuickUpdateDraft}
+                            onOpenDraftSettings={() => setIsDraftModalOpen(true)}
                             onLogActivity={() => setActivityTargetBiz(biz)}
                             onBusinessUpdated={(bizId, updates) => {
                               setBusinesses(prev => prev.map(b => b.id === bizId ? { ...b, ...updates } : b));
@@ -2276,12 +2975,69 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                           {biz.city || <span className="text-slate-400 italic font-normal">-</span>}
                         </td>
                         <td className="px-4 py-3.5 text-xs">
-                          {biz.industry ? (
-                            <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded-md border border-slate-200 font-bold text-[10px]">
-                              {biz.industry}
-                            </span>
+                          {inlineCatBizId === biz.id ? (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <select
+                                value={inlineCatVal}
+                                onChange={(e) => {
+                                  setInlineCatVal(e.target.value);
+                                  setInlineSubVal('');
+                                }}
+                                className="px-1.5 py-1 text-[11px] font-bold bg-white border border-blue-300 rounded"
+                              >
+                                {categories.map((c) => (
+                                  <option key={c.id} value={c.name}>{c.name}</option>
+                                ))}
+                              </select>
+                              <select
+                                value={inlineSubVal}
+                                onChange={(e) => setInlineSubVal(e.target.value)}
+                                className="px-1.5 py-1 text-[11px] font-bold bg-white border border-indigo-300 rounded"
+                              >
+                                <option value="">-- None --</option>
+                                {getSubCategoriesForCategory(inlineCatVal).map((s) => (
+                                  <option key={s} value={s}>{s}</option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => biz.id && handleInlineCategorySave(biz.id)}
+                                className="p-1 bg-emerald-600 text-white rounded hover:bg-emerald-700 cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInlineCatBizId(null)}
+                                className="p-1 bg-slate-200 text-slate-600 rounded hover:bg-slate-300 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
                           ) : (
-                            <span className="text-slate-400 italic font-normal">-</span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded-md border border-slate-200 font-bold text-[10px]">
+                                {biz.industry || 'General'}
+                              </span>
+                              {biz.subCategory && (
+                                <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-md border border-indigo-200 font-bold text-[10px]">
+                                  → {biz.subCategory}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!biz.id) return;
+                                  setInlineCatBizId(biz.id);
+                                  setInlineCatVal(biz.industry || 'General');
+                                  setInlineSubVal(biz.subCategory || '');
+                                }}
+                                title="Edit Category / Sub-Category"
+                                className="p-1 text-slate-400 hover:text-blue-600 rounded cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                            </div>
                           )}
                         </td>
                       </>
@@ -2370,15 +3126,95 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Industry</label>
-              <input
-                type="text"
-                value={formData.industry}
-                onChange={(e) => setFormData({ ...formData, industry: e.target.value })}
-                placeholder="Technology, Finance, Healthcare..."
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white"
-              />
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Category (Level 1)</label>
+              {customCategoryInForm ? (
+                <div className="flex items-center space-x-1.5">
+                  <input
+                    type="text"
+                    value={formData.industry}
+                    onChange={(e) => setFormData({ ...formData, industry: e.target.value })}
+                    placeholder="Enter new category..."
+                    className="flex-1 px-3 py-2 bg-white border border-blue-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCustomCategoryInForm(false)}
+                    className="px-2 py-2 text-[11px] font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+                  >
+                    List
+                  </button>
+                </div>
+              ) : (
+                <select
+                  value={categories.some((c) => c.name === formData.industry) ? formData.industry : '__CUSTOM__'}
+                  onChange={(e) => {
+                    if (e.target.value === '__CUSTOM__') {
+                      setCustomCategoryInForm(true);
+                      setFormData({ ...formData, industry: '', subCategory: '' });
+                    } else {
+                      const nextCat = e.target.value;
+                      const validSubs = getSubCategoriesForCategory(nextCat);
+                      setFormData({
+                        ...formData,
+                        industry: nextCat,
+                        subCategory: validSubs.includes(formData.subCategory) ? formData.subCategory : ''
+                      });
+                    }
+                  }}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white font-medium"
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.name}>{c.name}</option>
+                  ))}
+                  <option value="__CUSTOM__">+ Create New Category...</option>
+                </select>
+              )}
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Sub-Category (Level 2)</label>
+            {customSubInForm ? (
+              <div className="flex items-center space-x-1.5">
+                <input
+                  type="text"
+                  value={formData.subCategory}
+                  onChange={(e) => setFormData({ ...formData, subCategory: e.target.value })}
+                  placeholder="e.g. Used Car Dealers, Hospitals, Schools..."
+                  className="flex-1 px-3 py-2 bg-white border border-indigo-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCustomSubInForm(false)}
+                  className="px-2 py-2 text-[11px] font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+                >
+                  List
+                </button>
+              </div>
+            ) : (
+              <select
+                value={
+                  !formData.subCategory || getSubCategoriesForCategory(formData.industry).includes(formData.subCategory)
+                    ? formData.subCategory
+                    : '__CUSTOM__'
+                }
+                onChange={(e) => {
+                  if (e.target.value === '__CUSTOM__') {
+                    setCustomSubInForm(true);
+                    setFormData({ ...formData, subCategory: '' });
+                  } else {
+                    setFormData({ ...formData, subCategory: e.target.value });
+                  }
+                }}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:bg-white font-medium"
+              >
+                <option value="">-- None / General in {formData.industry || 'Category'} --</option>
+                {getSubCategoriesForCategory(formData.industry).map((sub) => (
+                  <option key={sub} value={sub}>{sub}</option>
+                ))}
+                <option value="__CUSTOM__">+ Create New Sub-Category...</option>
+              </select>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2589,14 +3425,95 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Industry</label>
-              <input
-                type="text"
-                value={formData.industry}
-                onChange={(e) => setFormData({ ...formData, industry: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white"
-              />
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Category (Level 1)</label>
+              {customCategoryInForm ? (
+                <div className="flex items-center space-x-1.5">
+                  <input
+                    type="text"
+                    value={formData.industry}
+                    onChange={(e) => setFormData({ ...formData, industry: e.target.value })}
+                    placeholder="Enter new category..."
+                    className="flex-1 px-3 py-2 bg-white border border-blue-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCustomCategoryInForm(false)}
+                    className="px-2 py-2 text-[11px] font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+                  >
+                    List
+                  </button>
+                </div>
+              ) : (
+                <select
+                  value={categories.some((c) => c.name === formData.industry) ? formData.industry : '__CUSTOM__'}
+                  onChange={(e) => {
+                    if (e.target.value === '__CUSTOM__') {
+                      setCustomCategoryInForm(true);
+                      setFormData({ ...formData, industry: '', subCategory: '' });
+                    } else {
+                      const nextCat = e.target.value;
+                      const validSubs = getSubCategoriesForCategory(nextCat);
+                      setFormData({
+                        ...formData,
+                        industry: nextCat,
+                        subCategory: validSubs.includes(formData.subCategory) ? formData.subCategory : ''
+                      });
+                    }
+                  }}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white font-medium"
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.name}>{c.name}</option>
+                  ))}
+                  <option value="__CUSTOM__">+ Create New Category...</option>
+                </select>
+              )}
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Sub-Category (Level 2)</label>
+            {customSubInForm ? (
+              <div className="flex items-center space-x-1.5">
+                <input
+                  type="text"
+                  value={formData.subCategory}
+                  onChange={(e) => setFormData({ ...formData, subCategory: e.target.value })}
+                  placeholder="e.g. Used Car Dealers, Hospitals, Schools..."
+                  className="flex-1 px-3 py-2 bg-white border border-indigo-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCustomSubInForm(false)}
+                  className="px-2 py-2 text-[11px] font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+                >
+                  List
+                </button>
+              </div>
+            ) : (
+              <select
+                value={
+                  !formData.subCategory || getSubCategoriesForCategory(formData.industry).includes(formData.subCategory)
+                    ? formData.subCategory
+                    : '__CUSTOM__'
+                }
+                onChange={(e) => {
+                  if (e.target.value === '__CUSTOM__') {
+                    setCustomSubInForm(true);
+                    setFormData({ ...formData, subCategory: '' });
+                  } else {
+                    setFormData({ ...formData, subCategory: e.target.value });
+                  }
+                }}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:bg-white font-medium"
+              >
+                <option value="">-- None / General in {formData.industry || 'Category'} --</option>
+                {getSubCategoriesForCategory(formData.industry).map((sub) => (
+                  <option key={sub} value={sub}>{sub}</option>
+                ))}
+                <option value="__CUSTOM__">+ Create New Sub-Category...</option>
+              </select>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2781,7 +3698,12 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                   email={selectedBusiness.email}
                   contactPerson={selectedBusiness.contactPerson}
                   companyName={selectedBusiness.companyName}
+                  industry={selectedBusiness.subCategory || selectedBusiness.industry}
+                  city={selectedBusiness.city}
                   leadStatus={selectedBusiness.status}
+                  activeDraft={activeDraft}
+                  onUpdateActiveDraft={handleQuickUpdateDraft}
+                  onOpenDraftSettings={() => setIsDraftModalOpen(true)}
                   onLogActivity={() => setActivityTargetBiz(selectedBusiness)}
                   onBusinessUpdated={(bizId, updates) => {
                     setBusinesses(prev => prev.map(b => b.id === bizId ? { ...b, ...updates } : b));
@@ -2817,10 +3739,13 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                 </span>
               </div>
               <div>
-                <span className="text-slate-400 block font-semibold">Industry</span>
-                <span className="font-bold text-slate-800 flex items-center mt-0.5">
-                  <Tag className="w-3.5 h-3.5 mr-1 text-slate-500" />
-                  {selectedBusiness.industry || 'General'}
+                <span className="text-slate-400 block font-semibold">Category / Sub-Category</span>
+                <span className="font-bold text-slate-800 flex flex-wrap items-center gap-1 mt-0.5">
+                  <Tag className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>{selectedBusiness.industry || 'General'}</span>
+                  {selectedBusiness.subCategory && (
+                    <span className="text-indigo-700">→ {selectedBusiness.subCategory}</span>
+                  )}
                 </span>
               </div>
               <div>
@@ -3004,6 +3929,145 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
           onActivitySaved={loadBusinesses}
         />
       )}
+
+      {/* BATCH OUTREACH DRAFT & CATEGORY PRESETS MODAL */}
+      <OutreachDraftModal
+        isOpen={isDraftModalOpen}
+        onClose={() => setIsDraftModalOpen(false)}
+        activeDraft={activeDraft}
+        presets={outreachPresets}
+        sampleBusiness={filteredBusinesses[0] || businesses[0] || null}
+        currentUser={user}
+        onApplyDraft={handleApplyActiveDraft}
+        onResetDefaults={handleResetActiveDraft}
+        onSavePreset={handleSaveOutreachPreset}
+        onDeletePreset={handleDeleteOutreachPreset}
+      />
+
+      {/* EDITABLE TWO-LEVEL CATEGORY & SUB-CATEGORY MANAGER */}
+      <CategoryManagerModal
+        isOpen={isCategoryManagerOpen}
+        onClose={() => setIsCategoryManagerOpen(false)}
+        categories={categories}
+        businesses={businesses}
+        initialCategoryName={industryFilter}
+        onAddCategory={async (name) => {
+          const baseList = await ensureStoredTaxonomy();
+          const saved = await categoryService.saveCategory({
+            organizationId: user.organizationId || 'org_default',
+            name,
+            subCategories: [],
+            sortOrder: baseList.length,
+            createdBy: user.uid || 'user'
+          });
+          setStoredCategories((prev) => [...prev.filter((c) => c.id !== saved.id), saved]);
+          return saved;
+        }}
+        onRenameCategory={async (cat, newName) => {
+          const baseList = await ensureStoredTaxonomy();
+          const persistedCat =
+            baseList.find((c) => c.name.toLowerCase() === cat.name.toLowerCase()) || cat;
+          const oldName = persistedCat.name;
+          const saved = await categoryService.renameCategoryAndSyncBusinesses(
+            persistedCat,
+            newName,
+            businesses
+          );
+          setStoredCategories((prev) =>
+            prev.map((c) => (c.id === persistedCat.id || c.id === saved.id ? saved : c))
+          );
+          setBusinesses((prev) =>
+            prev.map((b) =>
+              (b.industry || 'General').trim().toLowerCase() === oldName.trim().toLowerCase()
+                ? { ...b, industry: newName }
+                : b
+            )
+          );
+          if (industryFilter.toLowerCase() === oldName.toLowerCase()) {
+            setIndustryFilter(newName);
+          }
+        }}
+        onDeleteCategory={async (cat) => {
+          const baseList = await ensureStoredTaxonomy();
+          const persistedCat =
+            baseList.find((c) => c.name.toLowerCase() === cat.name.toLowerCase()) || cat;
+          await categoryService.deleteCategory(persistedCat, businesses, 'General');
+          setStoredCategories((prev) => prev.filter((c) => c.id !== persistedCat.id));
+          setBusinesses((prev) =>
+            prev.map((b) =>
+              (b.industry || 'General').trim().toLowerCase() === persistedCat.name.trim().toLowerCase()
+                ? { ...b, industry: 'General', subCategory: '' }
+                : b
+            )
+          );
+          if (industryFilter.toLowerCase() === persistedCat.name.toLowerCase()) {
+            setIndustryFilter('All');
+            setSubCategoryFilter('All');
+          }
+        }}
+        onAddSubCategory={async (cat, subName) => {
+          const baseList = await ensureStoredTaxonomy();
+          const persistedCat =
+            baseList.find((c) => c.name.toLowerCase() === cat.name.toLowerCase()) || cat;
+          const saved = await categoryService.saveCategory({
+            ...persistedCat,
+            subCategories: [...persistedCat.subCategories, subName]
+          });
+          setStoredCategories((prev) =>
+            prev.map((c) => (c.id === persistedCat.id || c.id === saved.id ? saved : c))
+          );
+        }}
+        onRenameSubCategory={async (cat, oldSub, newSub) => {
+          const baseList = await ensureStoredTaxonomy();
+          const persistedCat =
+            baseList.find((c) => c.name.toLowerCase() === cat.name.toLowerCase()) || cat;
+          const saved = await categoryService.renameSubCategoryAndSyncBusinesses(
+            persistedCat,
+            oldSub,
+            newSub,
+            businesses
+          );
+          setStoredCategories((prev) =>
+            prev.map((c) => (c.id === persistedCat.id || c.id === saved.id ? saved : c))
+          );
+          setBusinesses((prev) =>
+            prev.map((b) =>
+              (b.industry || 'General').trim().toLowerCase() === persistedCat.name.trim().toLowerCase() &&
+              (b.subCategory || '').trim().toLowerCase() === oldSub.trim().toLowerCase()
+                ? { ...b, subCategory: newSub }
+                : b
+            )
+          );
+          if (subCategoryFilter.toLowerCase() === oldSub.toLowerCase()) {
+            setSubCategoryFilter(newSub);
+          }
+        }}
+        onRemoveSubCategory={async (cat, subName) => {
+          const baseList = await ensureStoredTaxonomy();
+          const persistedCat =
+            baseList.find((c) => c.name.toLowerCase() === cat.name.toLowerCase()) || cat;
+          const saved = await categoryService.removeSubCategoryAndSyncBusinesses(
+            persistedCat,
+            subName,
+            businesses,
+            ''
+          );
+          setStoredCategories((prev) =>
+            prev.map((c) => (c.id === persistedCat.id || c.id === saved.id ? saved : c))
+          );
+          setBusinesses((prev) =>
+            prev.map((b) =>
+              (b.industry || 'General').trim().toLowerCase() === persistedCat.name.trim().toLowerCase() &&
+              (b.subCategory || '').trim().toLowerCase() === subName.trim().toLowerCase()
+                ? { ...b, subCategory: '' }
+                : b
+            )
+          );
+          if (subCategoryFilter.toLowerCase() === subName.toLowerCase()) {
+            setSubCategoryFilter('All');
+          }
+        }}
+      />
     </div>
   );
 };

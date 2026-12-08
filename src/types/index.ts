@@ -1,12 +1,22 @@
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
 export interface UserProfile {
   uid: string;
   email: string;
   name: string;
   organizationId: string;
+  requestedCompany?: string;
+  requestedRole?: 'Manager' | 'Telecaller' | 'Salesperson';
   role?: 'Manager' | 'Telecaller' | 'Salesperson';
   active?: boolean;
+  approvalStatus?: ApprovalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectedAt?: string;
+  isDemo?: boolean;
   monthlyTarget?: number;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface Organization {
@@ -28,6 +38,7 @@ export interface Business {
   mobile: string;
   email: string;
   industry: string;
+  subCategory?: string;
   city?: string;
   status: BusinessStatus;
   temperature?: LeadTemperature;
@@ -196,6 +207,42 @@ export interface MarketingInsight {
   manager?: string;
 }
 
+export interface OutreachPreset {
+  id: string;
+  organizationId: string;
+  name: string;
+  category: string;
+  whatsappTemplate: string;
+  emailSubject: string;
+  emailBody: string;
+  isDefaultStarter?: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
+export interface ActiveOutreachDraft {
+  id?: string;
+  organizationId: string;
+  userId: string;
+  presetId?: string;
+  presetName: string;
+  useCustomWhatsapp: boolean;
+  whatsappDraft: string;
+  useCustomEmail: boolean;
+  emailSubjectDraft: string;
+  emailBodyDraft: string;
+  updatedAt: string;
+}
 
+export interface ContactCategory {
+  id: string;
+  organizationId: string;
+  name: string;
+  subCategories: string[];
+  sortOrder?: number;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
