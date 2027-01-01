@@ -31,7 +31,8 @@ import {
   ChevronRight,
   FolderPlus,
   Check,
-  X
+  X,
+  Globe
 } from 'lucide-react';
 import { UserProfile, Business, BusinessStatus, Activity, ActivityType, ActiveOutreachDraft, OutreachPreset, ContactCategory } from '../types';
 import { businessService } from '../services/businessService';
@@ -62,6 +63,25 @@ const PIPELINE_STAGES: { key: BusinessStatus; label: string; headerColor: string
   { key: 'WON', label: 'WON', headerColor: 'bg-emerald-600 text-white', badgeColor: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   { key: 'LOST', label: 'LOST', headerColor: 'bg-rose-600 text-white', badgeColor: 'bg-rose-50 text-rose-700 border-rose-200' }
 ];
+
+function toSafeWebsiteHref(raw?: string): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function formatWebsiteLabel(raw?: string): string {
+  return (raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+}
 
 export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => {
   const navigate = useNavigate();
@@ -207,6 +227,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
     contactPerson: '',
     mobile: '',
     email: '',
+    website: '',
     industry: 'Technology & Services',
     subCategory: '',
     city: '',
@@ -675,6 +696,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
         (b.contactPerson || '').toLowerCase().includes(query) ||
         (b.mobile || '').toLowerCase().includes(query) ||
         (b.email || '').toLowerCase().includes(query) ||
+        (b.website || '').toLowerCase().includes(query) ||
         (b.city || '').toLowerCase().includes(query) ||
         (b.industry || '').toLowerCase().includes(query) ||
         (b.subCategory || '').toLowerCase().includes(query);
@@ -815,6 +837,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       contactPerson: '',
       mobile: '',
       email: '',
+      website: '',
       industry: industryFilter !== 'All' ? industryFilter : (categories[0]?.name || 'General'),
       subCategory: subCategoryFilter !== 'All' && subCategoryFilter !== '__NONE__' ? subCategoryFilter : '',
       city: '',
@@ -841,6 +864,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       contactPerson: biz.contactPerson || '',
       mobile: biz.mobile || '',
       email: biz.email || '',
+      website: biz.website || '',
       industry: biz.industry || 'General',
       subCategory: biz.subCategory || '',
       city: biz.city || '',
@@ -927,6 +951,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
         contactPerson: formData.contactPerson,
         mobile: formData.mobile,
         email: formData.email,
+        website: formData.website,
         industry: cleanCat,
         subCategory: cleanSub,
         city: formData.city,
@@ -969,6 +994,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
         contactPerson: formData.contactPerson,
         mobile: formData.mobile,
         email: formData.email,
+        website: formData.website,
         industry: cleanCat,
         subCategory: cleanSub,
         city: formData.city,
@@ -1230,7 +1256,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search company, contact, mobile, email, city..."
+            placeholder="Search company, contact, mobile, email, website, city..."
             className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
           />
         </div>
@@ -2256,7 +2282,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
             <div className="text-[11px] text-slate-500 font-semibold">
               {listStyle === 'crm' 
                 ? 'Displaying pipeline statuses, dynamic health tags, communication logs, and active follow-up actions.' 
-                : 'Displaying exact tabular form with separate columns for Company, Contact Person, Mobile, Email, City, and Industry.'}
+                : 'Displaying exact tabular form with separate columns for Company, Contact Person, Mobile, Email, Website, City, and Industry.'}
             </div>
           </div>
 
@@ -2672,7 +2698,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                       </button>
                     </th>
                     <th className="px-4 py-3.5">Company / City</th>
-                    <th className="px-4 py-3.5">Contact Person</th>
+                    <th className="px-4 py-3.5">Contact Person &amp; Email</th>
                     <th className="px-4 py-3.5">Status & Temp</th>
                     <th className="px-4 py-3.5">Health & Age</th>
                     <th className="px-4 py-3.5">Outreach Channels (✉️ 💬 📞)</th>
@@ -2701,6 +2727,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                     <th className="px-4 py-3.5">Contact Person</th>
                     <th className="px-4 py-3.5">Mobile</th>
                     <th className="px-4 py-3.5">Email</th>
+                    <th className="px-4 py-3.5">Website</th>
                     <th className="px-4 py-3.5">Outreach Channels (✉️ 💬 📞)</th>
                     <th className="px-4 py-3.5">City</th>
                     <th className="px-4 py-3.5">Category / Sub-Category</th>
@@ -2798,6 +2825,22 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                               </button>
                             </div>
                           )}
+                          {(() => {
+                            const safeHref = toSafeWebsiteHref(biz.website);
+                            if (!safeHref) return null;
+                            return (
+                              <a
+                                href={safeHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={biz.website}
+                                className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline font-medium"
+                              >
+                                <Globe className="w-3 h-3 shrink-0" />
+                                <span className="truncate max-w-[200px]">{formatWebsiteLabel(biz.website)}</span>
+                              </a>
+                            );
+                          })()}
                           {biz.dealValue !== undefined && biz.dealValue !== null && biz.dealValue !== 0 && (
                             <div className="mt-1 flex items-center text-[10px] text-emerald-700 font-extrabold bg-emerald-50 px-1.5 py-0.5 rounded w-fit border border-emerald-100">
                               <span>₹{biz.dealValue.toLocaleString('en-IN')}</span>
@@ -2818,7 +2861,27 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                         </td>
                         <td className="px-5 py-3.5">
                           <p className="text-slate-800 font-medium">{biz.contactPerson || '-'}</p>
-                          <p className="text-[11px] font-mono text-slate-500 mt-0.5">{biz.mobile || biz.email || '-'}</p>
+                          {biz.mobile && (
+                            <a
+                              href={`tel:${biz.mobile}`}
+                              className="text-[11px] font-mono text-slate-600 hover:text-blue-600 hover:underline mt-0.5 flex items-center gap-1"
+                            >
+                              <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>{biz.mobile}</span>
+                            </a>
+                          )}
+                          {biz.email ? (
+                            <a
+                              href={`mailto:${biz.email}`}
+                              title={biz.email}
+                              className="text-[11px] text-slate-600 hover:text-blue-600 hover:underline mt-0.5 flex items-center gap-1"
+                            >
+                              <MailIcon className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span className="truncate max-w-[190px]">{biz.email}</span>
+                            </a>
+                          ) : (
+                            !biz.mobile && <p className="text-[11px] text-slate-400 mt-0.5">-</p>
+                          )}
                         </td>
                         <td className="px-5 py-3.5">
                           <div className="flex items-center space-x-1.5">
@@ -2903,13 +2966,13 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                           />
                         </td>
                         <td className="px-5 py-3.5 text-[11px]">
-                          {biz.assignedTelecaller || biz.assignedSalesperson ? (
+                          {(biz.assignedTelecaller || biz.assignedTelecallerName || biz.assignedSalesperson || biz.assignedSalespersonName) ? (
                             <div>
-                              {biz.assignedTelecaller && (
-                                <p className="text-slate-700 font-medium">📞 {biz.assignedTelecaller}</p>
+                              {(biz.assignedTelecaller || biz.assignedTelecallerName) && (
+                                <p className="text-slate-700 font-medium">📞 {biz.assignedTelecaller || biz.assignedTelecallerName}</p>
                               )}
-                              {biz.assignedSalesperson && (
-                                <p className="text-slate-700 font-medium">💼 {biz.assignedSalesperson}</p>
+                              {(biz.assignedSalesperson || biz.assignedSalespersonName) && (
+                                <p className="text-slate-700 font-medium">💼 {biz.assignedSalesperson || biz.assignedSalespersonName}</p>
                               )}
                             </div>
                           ) : (
@@ -2967,6 +3030,26 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                           ) : (
                             <span className="text-slate-400 italic font-normal">-</span>
                           )}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-slate-600">
+                          {(() => {
+                            const safeHref = toSafeWebsiteHref(biz.website);
+                            if (!safeHref) {
+                              return <span className="text-slate-400 italic font-normal">-</span>;
+                            }
+                            return (
+                              <a
+                                href={safeHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={biz.website}
+                                className="text-blue-600 hover:underline flex items-center"
+                              >
+                                <Globe className="w-3.5 h-3.5 text-blue-500 mr-1.5 shrink-0" />
+                                <span className="truncate max-w-[150px]">{formatWebsiteLabel(biz.website)}</span>
+                              </a>
+                            );
+                          })()}
                         </td>
                         <td className="px-4 py-3.5 min-w-[200px]">
                           <OmnichannelTouchBar business={biz} activities={allActivities} />
@@ -3217,7 +3300,17 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Website</label>
+              <input
+                type="text"
+                value={formData.website}
+                onChange={(e) => setFormData({ ...formData, website: e.target.value })}
+                placeholder="https://example.com"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white"
+              />
+            </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">City</label>
               <input
@@ -3228,6 +3321,9 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white"
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Lead Status</label>
               <select
@@ -3516,7 +3612,17 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Website</label>
+              <input
+                type="text"
+                value={formData.website}
+                onChange={(e) => setFormData({ ...formData, website: e.target.value })}
+                placeholder="https://example.com"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white"
+              />
+            </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">City</label>
               <input
@@ -3527,6 +3633,9 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white"
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Lead Status</label>
               <select
@@ -3737,6 +3846,31 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                   <MailIcon className="w-3.5 h-3.5 mr-1 text-slate-500" />
                   {selectedBusiness.email || 'N/A'}
                 </span>
+              </div>
+              <div>
+                <span className="text-slate-400 block font-semibold">Website</span>
+                {(() => {
+                  const safeHref = toSafeWebsiteHref(selectedBusiness.website);
+                  if (!safeHref) {
+                    return (
+                      <span className="font-bold text-slate-500 flex items-center mt-0.5">
+                        <Globe className="w-3.5 h-3.5 mr-1 text-slate-400" />
+                        N/A
+                      </span>
+                    );
+                  }
+                  return (
+                    <a
+                      href={safeHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold text-blue-600 hover:underline flex items-center mt-0.5"
+                    >
+                      <Globe className="w-3.5 h-3.5 mr-1 shrink-0" />
+                      <span className="truncate">{formatWebsiteLabel(selectedBusiness.website)}</span>
+                    </a>
+                  );
+                })()}
               </div>
               <div>
                 <span className="text-slate-400 block font-semibold">Category / Sub-Category</span>

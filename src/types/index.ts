@@ -37,6 +37,7 @@ export interface Business {
   contactPerson: string;
   mobile: string;
   email: string;
+  website?: string;
   industry: string;
   subCategory?: string;
   city?: string;

@@ -41,6 +41,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
     contactPerson: '',
     mobile: '',
     email: '',
+    website: '',
     industry: '',
     subCategory: '',
     status: ''
@@ -156,6 +157,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       contactPerson: findBestHeader(detectedHeaders, ['contact', 'person', 'contact person', 'name', 'contact name']),
       mobile: findBestHeader(detectedHeaders, ['mobile', 'phone', 'mobile number', 'phone number', 'contact number', 'cell']),
       email: findBestHeader(detectedHeaders, ['email', 'email address', 'mail']),
+      website: findBestHeader(detectedHeaders, ['website', 'web', 'url', 'site', 'web address', 'homepage']),
       industry: findBestHeader(detectedHeaders, ['category', 'industry', 'sector', 'domain']),
       subCategory: findBestHeader(detectedHeaders, ['sub category', 'subcategory', 'sub-category', 'segment', 'type', 'specialization']),
       status: findBestHeader(detectedHeaders, ['status', 'stage', 'lead status'])
@@ -199,6 +201,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
     const contactIdx = headers.indexOf(columnMapping.contactPerson);
     const mobileIdx = headers.indexOf(columnMapping.mobile);
     const emailIdx = headers.indexOf(columnMapping.email);
+    const websiteIdx = headers.indexOf(columnMapping.website);
     const industryIdx = headers.indexOf(columnMapping.industry);
     const subCategoryIdx = headers.indexOf(columnMapping.subCategory);
     const statusIdx = headers.indexOf(columnMapping.status);
@@ -222,6 +225,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       const rawContact = contactIdx >= 0 ? String(row[contactIdx] || '').trim() : '';
       const rawMobile = mobileIdx >= 0 ? String(row[mobileIdx] || '').trim() : '';
       const rawEmail = emailIdx >= 0 ? String(row[emailIdx] || '').trim() : '';
+      const rawWebsite = websiteIdx >= 0 ? String(row[websiteIdx] || '').trim() : '';
       const mappedIndustry = industryIdx >= 0 ? String(row[industryIdx] || '').trim() : '';
       const mappedSub = subCategoryIdx >= 0 ? String(row[subCategoryIdx] || '').trim() : '';
 
@@ -256,6 +260,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
         contactPerson: rawContact,
         mobile: rawMobile,
         email: rawEmail,
+        website: rawWebsite,
         industry: rawIndustry || 'General',
         subCategory: rawSubCategory,
         status: rawStatus as any,
@@ -289,7 +294,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
   const handleSmartCaptureExtracted = (extractedRecords: ExtractedLeadRecord[]) => {
     if (!extractedRecords || extractedRecords.length === 0) return;
 
-    const stdHeaders = ['Company Name', 'Contact Person', 'Mobile Number', 'Email', 'Industry', 'Status'];
+    const stdHeaders = ['Company Name', 'Contact Person', 'Mobile Number', 'Email', 'Website', 'Industry', 'Status'];
     setHeaders(stdHeaders);
 
     const convertedRows = extractedRecords.map(r => [
@@ -297,6 +302,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       r.contactPerson,
       r.mobile,
       r.email,
+      r.website || '',
       r.industry || 'General',
       r.status || 'New'
     ]);
@@ -307,6 +313,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       contactPerson: 'Contact Person',
       mobile: 'Mobile Number',
       email: 'Email',
+      website: 'Website',
       industry: 'Industry',
       subCategory: '',
       status: 'Status'
@@ -330,7 +337,15 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       const rawContact = (rec.contactPerson || '').trim();
       const rawMobile = (rec.mobile || '').trim();
       const rawEmail = (rec.email || '').trim();
-      const rawIndustry = (rec.industry || 'General').trim();
+      const rawWebsite = (rec.website || '').trim();
+      const mappedIndustry = (rec.industry || '').trim();
+      const rawIndustry =
+        overrideMappedCategories && defaultCategory
+          ? defaultCategory
+          : mappedIndustry && mappedIndustry !== 'General'
+          ? mappedIndustry
+          : defaultCategory || mappedIndustry || 'General';
+      const rawSubCategory = defaultSubCategory || '';
       let rawStatus = (rec.status || 'New').trim();
 
       if (!['New', 'Won', 'Lost'].includes(rawStatus)) {
@@ -352,7 +367,9 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
         contactPerson: rawContact,
         mobile: rawMobile,
         email: rawEmail,
+        website: rawWebsite,
         industry: rawIndustry,
+        subCategory: rawSubCategory,
         status: rawStatus as any,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -630,6 +647,18 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
             </div>
 
             <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Website</label>
+              <select
+                value={columnMapping.website}
+                onChange={(e) => setColumnMapping({ ...columnMapping, website: e.target.value })}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+              >
+                <option value="">-- None / Select Header --</option>
+                {headers.map(h => <option key={h} value={h}>{h}</option>)}
+              </select>
+            </div>
+
+            <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Category (Level 1 / Industry)</label>
               <select
                 value={columnMapping.industry}
@@ -831,6 +860,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
                       <th className="px-4 py-2">Contact</th>
                       <th className="px-4 py-2">Mobile</th>
                       <th className="px-4 py-2">Email</th>
+                      <th className="px-4 py-2">Website</th>
                       <th className="px-4 py-2">Category / Sub-Category</th>
                       <th className="px-4 py-2">Status</th>
                     </tr>
@@ -842,6 +872,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
                         <td className="px-4 py-2 text-slate-600">{item.contactPerson || '-'}</td>
                         <td className="px-4 py-2 font-mono text-slate-600">{item.mobile || '-'}</td>
                         <td className="px-4 py-2 text-slate-600">{item.email || '-'}</td>
+                        <td className="px-4 py-2 text-blue-600">{item.website || '-'}</td>
                         <td className="px-4 py-2 text-slate-700">
                           <span className="font-semibold">{item.industry || 'General'}</span>
                           {item.subCategory && (

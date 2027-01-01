@@ -27,7 +27,7 @@ export const DEMO_CREDENTIALS = {
 
 const DEMO_SESSION_KEY = 'krg_demo_session_active';
 const DEMO_SEED_VERSION_KEY = 'krg_demo_seed_version';
-const CURRENT_DEMO_SEED_VERSION = 'v2';
+const CURRENT_DEMO_SEED_VERSION = 'v3';
 
 export const DEMO_STORAGE_KEYS = {
   org: 'krg_demo_org',
@@ -266,6 +266,7 @@ function buildSeedData() {
       contactPerson: 'Rajesh Mehta',
       mobile: '9876543210',
       email: 'rajesh@kriyancars.example.com',
+      website: 'https://kriyancars.example.com',
       industry: 'Automotive',
       subCategory: 'Used Car Dealers',
       city: 'Jaipur',
@@ -297,6 +298,7 @@ function buildSeedData() {
       contactPerson: 'Dr. Arvind Sharma',
       mobile: '9829011223',
       email: 'admin@apexhospital.example.com',
+      website: 'https://apexhospital.example.com',
       industry: 'Healthcare',
       subCategory: 'Multi-Specialty Hospitals',
       city: 'Ahmedabad',
@@ -328,6 +330,7 @@ function buildSeedData() {
       contactPerson: 'Meenakshi Gupta',
       mobile: '9811122334',
       email: 'principal@sunriseschool.example.com',
+      website: 'https://sunriseschool.example.com',
       industry: 'Education',
       subCategory: 'Schools',
       city: 'Gurugram',
@@ -358,6 +361,7 @@ function buildSeedData() {
       contactPerson: 'Suresh Jangid',
       mobile: '9928012345',
       email: 'sales@royaloakworks.example.com',
+      website: 'https://royaloakworks.example.com',
       industry: 'Manufacturing',
       subCategory: 'Furniture Manufacturers',
       city: 'Jodhpur',
@@ -408,6 +412,7 @@ function buildSeedData() {
       contactPerson: 'Vikram Patel',
       mobile: '9898011122',
       email: 'vikram@carepluslab.example.com',
+      website: 'https://carepluslab.example.com',
       industry: 'Healthcare',
       subCategory: 'Diagnostic Labs',
       city: 'Surat',
@@ -434,6 +439,7 @@ function buildSeedData() {
       contactPerson: 'Manoj Agarwal',
       mobile: '9828055441',
       email: 'manoj@heritageautohub.example.com',
+      website: 'https://heritageautohub.example.com',
       industry: 'Automotive',
       subCategory: 'Used Car Dealers',
       city: 'Jaipur',
@@ -543,6 +549,7 @@ function buildSeedData() {
       contactPerson: 'Harish Chauhan',
       mobile: '9825044332',
       email: 'harish@bharatprecision.example.com',
+      website: 'https://bharatprecision.example.com',
       industry: 'Manufacturing',
       subCategory: 'Industrial Machinery',
       city: 'Rajkot',

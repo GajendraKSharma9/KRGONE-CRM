@@ -1,7 +1,7 @@
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
 
@@ -11,8 +11,8 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // Middleware to parse large JSON payloads
-  app.use(express.json({ limit: "25mb" }));
+  // Middleware to parse large JSON payloads (high-resolution A4 scans & multi-page PDFs)
+  app.use(express.json({ limit: "50mb" }));
 
   // Helper to initialize Gemini GenAI lazily
   function getGenAI() {
@@ -172,49 +172,75 @@ async function startServer() {
 
       const ai = getGenAI();
 
-      // Build inlineData parts for each base64 file
-      const parts: any[] = files.map((file: { data: string; mimeType: string }) => ({
-        inlineData: {
-          data: file.data.replace(/^data:[^;]+;base64,/, ""),
-          mimeType: file.mimeType || "image/jpeg",
-        },
-      }));
-
-      const systemPrompt = `You are an expert OCR & Business Document Extractor for CRM records.
-Analyze the provided document image(s) or PDF page(s) (business cards, invoices, directories, contact lists, lead forms, bills, or event attendee sheets).
-Extract ALL distinct business/contact records found in the document.
-For each business/contact record found, extract:
-- companyName: string (Name of company/business or person if self-employed)
-- contactPerson: string (Full name of contact person, owner, or executive)
-- mobile: string (Phone or mobile number)
-- email: string (Email address)
-- industry: string (Industry category or domain, e.g., 'Retail', 'Technology', 'Healthcare', 'Services', 'Manufacturing', 'Real Estate', 'General')
-- status: string (One of 'New', 'Won', 'Lost'. Default to 'New')
-
-If a field is missing or uncertain, provide an empty string '' or best inference for industry.
-If multiple contacts/businesses are present on the same page/sheet/card, extract ALL of them into the array.`;
-
-      parts.push({
-        text: customPrompt ? `${systemPrompt}\nUser Note: ${customPrompt}` : systemPrompt,
+      const inputBlocks: any[] = files.map((file: { data: string; mimeType: string }) => {
+        const mimeType = file.mimeType || "image/jpeg";
+        const base64Data = file.data.replace(/^data:[^;]+;base64,/, "");
+        if (mimeType === "application/pdf") {
+          return {
+            type: "document",
+            mime_type: "application/pdf",
+            data: base64Data,
+          };
+        }
+        return {
+          type: "image",
+          mime_type: mimeType,
+          data: base64Data,
+        };
       });
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
-        contents: { parts },
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.ARRAY,
-            description: "List of extracted business leads/records",
+      const systemInstruction = `You are a precision forensic OCR & B2B Document Extraction specialist built for reading dense A4 printed directories, multi-column contact tables, exhibitor lists, trade-fair registers, visiting cards, invoices, handwritten sheets, and multi-page PDFs—including micro 6pt–9pt text and slightly soft or low-contrast captures.
+
+EXTRACTION PROTOCOL:
+1. Scan EVERY page systematically: top-to-bottom, left-to-right, column-by-column, row-by-row, plus headers, footers, and margins. Never truncate long A4 tables—extract ALL distinct company/contact rows present.
+2. Recover micro/slightly-blurred characters carefully using structural context:
+   - Phone/Mobile: Validate digit shapes carefully (0 vs O, 1 vs I/l, 8 vs B, 5 vs S, 2 vs Z). Preserve '+91' or local STD/extension codes when shown, and extract primary mobile/phone cleanly.
+   - Email & Website: Cross-verify domain spelling between companyName, email domain, and website URL (e.g., fix '.c0m' -> '.com', 'rn' vs 'm' using company/person spelling context). Include full URL with https:// if website or domain (www....) is printed.
+   - Multi-line table cells: Merge wrapped lines belonging to the same row accurately without mixing adjacent rows.
+3. For each extracted record provide:
+   - companyName: Business/firm/organization name (or person name if sole proprietor with no firm name)
+   - contactPerson: Full name of contact/owner/director/representative (with title stripped if clean, or concise)
+   - mobile: Phone or mobile number (cleanly formatted, primary number if multiple)
+   - email: Email address
+   - website: Company website URL if printed (empty string '' if absent)
+   - industry: Best-matching industry category (e.g., 'Manufacturing', 'Healthcare', 'Technology', 'Retail', 'Services', 'Real Estate', 'Hospitality', 'Construction', 'Finance', 'General')
+   - status: One of 'New', 'Won', 'Lost' (default 'New')
+
+Use '' for genuinely missing fields rather than guessing fake values. Return strictly the JSON array matching the schema.`;
+
+      const userPrompt = customPrompt
+        ? `Extract every business/contact record from the attached document(s), paying close attention to small/fine print. User instructions: ${customPrompt}`
+        : `Extract every business/contact record from the attached document(s), scanning all rows, columns, and small/fine print thoroughly.`;
+
+      inputBlocks.push({
+        type: "text",
+        text: userPrompt,
+      });
+
+      const interaction = await ai.interactions.create({
+        model: "gemini-helium",
+        input: inputBlocks,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: "high",
+        },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "array",
+            description: "All extracted business lead/contact records from the documents.",
             items: {
-              type: Type.OBJECT,
+              type: "object",
               properties: {
-                companyName: { type: Type.STRING, description: "Name of the business or company" },
-                contactPerson: { type: Type.STRING, description: "Contact person or owner name" },
-                mobile: { type: Type.STRING, description: "Phone/mobile number" },
-                email: { type: Type.STRING, description: "Email address" },
-                industry: { type: Type.STRING, description: "Industry or business domain" },
-                status: { type: Type.STRING, description: "Status: New, Won, or Lost" },
+                companyName: { type: "string", description: "Name of the business or company" },
+                contactPerson: { type: "string", description: "Contact person or owner name" },
+                mobile: { type: "string", description: "Phone or mobile number" },
+                email: { type: "string", description: "Email address" },
+                website: { type: "string", description: "Company website URL if present" },
+                industry: { type: "string", description: "Industry or business domain" },
+                status: { type: "string", description: "Status: New, Won, or Lost" },
               },
               required: ["companyName"],
             },
@@ -222,7 +248,7 @@ If multiple contacts/businesses are present on the same page/sheet/card, extract
         },
       });
 
-      const textOutput = response.text || "[]";
+      const textOutput = interaction.output_text?.trim() || "[]";
       let records = [];
       try {
         records = JSON.parse(textOutput);

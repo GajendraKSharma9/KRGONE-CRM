@@ -1,18 +1,22 @@
-import { GoogleGenAI, Type } from '@google/genai';
-import { Business } from '../types';
-
 export interface ExtractedLeadRecord {
   companyName: string;
   contactPerson: string;
   mobile: string;
   email: string;
+  website?: string;
   industry: string;
   status: 'New' | 'Won' | 'Lost';
   confidenceNotes?: string;
 }
 
+export interface ExtractProgress {
+  current: number;
+  total: number;
+  message: string;
+}
+
 export const aiExtractService = {
-  // Convert File to Base64 string
+  // Convert File to Base64 Data URL
   fileToBase64(file: File): Promise<{ data: string; mimeType: string }> {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -20,7 +24,7 @@ export const aiExtractService = {
         const result = reader.result as string;
         resolve({
           data: result,
-          mimeType: file.type || (file.name.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'),
+          mimeType: file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'),
         });
       };
       reader.onerror = (error) => reject(error);
@@ -28,133 +32,117 @@ export const aiExtractService = {
     });
   },
 
-  // Extract records from image or PDF files via backend endpoint or client-side fallback
+  // Extract records via server-side /api/extract-leads endpoint.
+  // Processes dense A4 sheets & PDFs 1-by-1 with progress updates so vision model
+  // allocates full attention to every page's micro text without payload bloat.
   async extractFromFiles(
-    files: { data: string; mimeType: string }[],
-    customPrompt?: string
+    files: { data: string; mimeType: string; name?: string }[],
+    customPrompt?: string,
+    onProgress?: (progress: ExtractProgress) => void
   ): Promise<ExtractedLeadRecord[]> {
     if (!files || files.length === 0) {
       throw new Error('No images or PDF files provided for AI extraction.');
     }
 
-    // Attempt 1: Call /api/extract-leads
-    try {
-      const response = await fetch('/api/extract-leads', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          files,
-          customPrompt,
-        }),
+    const allRecords: ExtractedLeadRecord[] = [];
+    const seenKeys = new Set<string>();
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      onProgress?.({
+        current: i + 1,
+        total: files.length,
+        message:
+          files.length === 1
+            ? 'Analyzing document & fine print with Gemini AI...'
+            : `Scanning page ${i + 1} of ${files.length}${file.name ? ` (${file.name})` : ''}...`,
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success) {
-          return this.normalizeRecords(data.records || []);
+      const pageRecords = await this.extractSingleBatch([file], customPrompt);
+      for (const rec of pageRecords) {
+        const normCompany = rec.companyName.toLowerCase().replace(/\s+/g, ' ').trim();
+        const normPhone = rec.mobile.replace(/[^0-9]/g, '');
+        const normEmail = rec.email.toLowerCase().trim();
+        const dedupeKey = `${normCompany}|${normPhone || normEmail || 'only'}`;
+
+        if (normCompany && seenKeys.has(dedupeKey)) {
+          continue;
         }
-      }
-
-      // Parse error if JSON
-      const errorData = await response.json().catch(() => ({}));
-      if (response.status === 405 || response.status === 404) {
-        // Try Client-Side Fallback if VITE_GEMINI_API_KEY is available
-        const clientApiKey = import.meta.env.VITE_GEMINI_API_KEY;
-        if (clientApiKey) {
-          return await this.extractClientSide(files, clientApiKey, customPrompt);
+        if (normCompany) {
+          seenKeys.add(dedupeKey);
         }
-
-        throw new Error(
-          `Server API returned HTTP ${response.status}. Please add 'GEMINI_API_KEY' (or 'VITE_GEMINI_API_KEY') to your Vercel Project Environment Variables and redeploy.`
-        );
+        allRecords.push(rec);
       }
-
-      throw new Error(errorData.error || `Server extraction failed with status ${response.status}`);
-    } catch (err: any) {
-      // If network or server error, check client-side key fallback
-      const clientApiKey = import.meta.env.VITE_GEMINI_API_KEY;
-      if (clientApiKey) {
-        return await this.extractClientSide(files, clientApiKey, customPrompt);
-      }
-      throw err;
     }
+
+    return allRecords;
   },
 
-  // Client-side fallback extraction if static deployment without serverless function
-  async extractClientSide(
+  async extractSingleBatch(
     files: { data: string; mimeType: string }[],
-    apiKey: string,
     customPrompt?: string
   ): Promise<ExtractedLeadRecord[]> {
-    const ai = new GoogleGenAI({ apiKey });
+    const maxAttempts = 2;
+    let lastError: Error | null = null;
 
-    const parts: any[] = files.map((file) => ({
-      inlineData: {
-        data: file.data.replace(/^data:[^;]+;base64,/, ''),
-        mimeType: file.mimeType || 'image/jpeg',
-      },
-    }));
-
-    const systemPrompt = `You are an expert OCR & Business Document Extractor for CRM records.
-Analyze the provided document image(s) or PDF page(s) (business cards, invoices, directories, contact lists, lead forms, bills, or event attendee sheets).
-Extract ALL distinct business/contact records found in the document.
-For each business/contact record found, extract:
-- companyName: string
-- contactPerson: string
-- mobile: string
-- email: string
-- industry: string
-- status: string (New, Won, or Lost)`;
-
-    parts.push({
-      text: customPrompt ? `${systemPrompt}\nUser Note: ${customPrompt}` : systemPrompt,
-    });
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
-      contents: { parts },
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          description: 'List of extracted business leads/records',
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              companyName: { type: Type.STRING },
-              contactPerson: { type: Type.STRING },
-              mobile: { type: Type.STRING },
-              email: { type: Type.STRING },
-              industry: { type: Type.STRING },
-              status: { type: Type.STRING },
-            },
-            required: ['companyName'],
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await fetch('/api/extract-leads', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
           },
-        },
-      },
-    });
+          body: JSON.stringify({
+            files,
+            customPrompt,
+          }),
+        });
 
-    const textOutput = response.text || '[]';
-    let rawRecords = [];
-    try {
-      rawRecords = JSON.parse(textOutput);
-    } catch {
-      rawRecords = [];
+        const payload = await response.json().catch(() => ({}));
+
+        if (response.ok && payload.success) {
+          return this.normalizeRecords(payload.records || []);
+        }
+
+        const msg =
+          payload.error ||
+          `Document extraction failed with status ${response.status}.`;
+        lastError = new Error(msg);
+
+        // Retry only on transient 5xx responses
+        if (response.status < 500 || attempt === maxAttempts) {
+          throw lastError;
+        }
+      } catch (err: any) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+        if (attempt === maxAttempts) {
+          throw lastError;
+        }
+      }
+
+      await new Promise((res) => setTimeout(res, 700 * attempt));
     }
-    return this.normalizeRecords(rawRecords);
+
+    throw lastError || new Error('Failed to extract records from document.');
   },
 
   normalizeRecords(rawRecords: any[]): ExtractedLeadRecord[] {
-    return rawRecords.map((r: any) => ({
-      companyName: (r.companyName || '').trim(),
-      contactPerson: (r.contactPerson || '').trim(),
-      mobile: (r.mobile || '').trim(),
-      email: (r.email || '').trim(),
-      industry: (r.industry || 'General').trim(),
-      status: ['New', 'Won', 'Lost'].includes(r.status) ? r.status : 'New',
-    }));
+    return rawRecords
+      .map((r: any) => ({
+        companyName: String(r.companyName || '').trim(),
+        contactPerson: String(r.contactPerson || '').trim(),
+        mobile: String(r.mobile || '').trim(),
+        email: String(r.email || '').trim(),
+        website: String(r.website || '').trim(),
+        industry: String(r.industry || 'General').trim() || 'General',
+        status: (['New', 'Won', 'Lost'].includes(r.status) ? r.status : 'New') as 'New' | 'Won' | 'Lost',
+      }))
+      .filter(
+        (r) =>
+          r.companyName.length > 0 ||
+          r.contactPerson.length > 0 ||
+          r.mobile.length > 0 ||
+          r.email.length > 0
+      );
   },
 };
-
