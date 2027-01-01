@@ -96,7 +96,9 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
 
   // Extraction state
   const [customPrompt, setCustomPrompt] = useState('');
+  const [deepScan, setDeepScan] = useState(false);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [extractElapsedSec, setExtractElapsedSec] = useState(0);
   const [extractProgress, setExtractProgress] = useState<ExtractProgress | null>(null);
   const [extractError, setExtractError] = useState<string | null>(null);
   const [extractedRecords, setExtractedRecords] = useState<ExtractedLeadRecord[]>([]);
@@ -201,6 +203,18 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
     return () => stopCamera();
   }, [isOpen, activeTab, facingMode, step]);
 
+  useEffect(() => {
+    if (!isExtracting) {
+      setExtractElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      setExtractElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => clearInterval(timer);
+  }, [isExtracting]);
+
   if (!isOpen) return null;
 
   // Toggle Camera Flashlight / Torch
@@ -290,7 +304,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
         filter: options.filterMode,
         rotation: options.rotation,
         cropRect: options.useCrop ? options.cropRect : null,
-        maxDimension: 3072
+        maxDimension: 2048
       });
 
       setCapturedFiles((prev) =>
@@ -425,7 +439,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
         filter: defaultFilter,
         rotation: 0,
         cropRect: useCrop ? cropRect : null,
-        maxDimension: 3072
+        maxDimension: 2048
       });
 
       const labelTag =
@@ -491,12 +505,12 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
             useCrop: false
           });
         } else {
-          // Optimize resolution (up to 3072px) & enhance text legibility immediately
+          // Optimize resolution (up to 2048px) & enhance text legibility immediately
           const processed = await processDocumentImage(base64Obj.data, {
             filter: defaultFilter,
             rotation: 0,
             cropRect: null,
-            maxDimension: 3072
+            maxDimension: 2048
           });
 
           newItems.push({
@@ -592,7 +606,8 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
       const results = await aiExtractService.extractFromFiles(
         payloadFiles,
         customPrompt,
-        (prog) => setExtractProgress(prog)
+        (prog) => setExtractProgress(prog),
+        { deepScan }
       );
 
       if (!results || results.length === 0) {
@@ -1013,7 +1028,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                     Click to select or drag & drop A4 scans, photos, or PDFs
                   </p>
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Automatically optimizes resolution (up to 3072px) & sharpens small/soft text before AI OCR. Supports .jpg, .png, .webp & multi-page .pdf
+                    Automatically optimizes resolution (up to 2048px) & sharpens small/soft text for fast AI OCR. Supports .jpg, .png, .webp & multi-page .pdf
                   </p>
                 </div>
 
@@ -1172,18 +1187,51 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
               </div>
             )}
 
-            {/* Custom AI Prompt Guidance */}
-            <div className="space-y-1">
-              <label className="block text-xs font-bold text-slate-700">
-                Optional Extraction Notes / Column Hints
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. '2-column exhibitor list, read left & right columns completely', 'Extract +91 numbers and company websites'"
-                value={customPrompt}
-                onChange={(e) => setCustomPrompt(e.target.value)}
-                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-              />
+            {/* OCR Speed Mode & Custom AI Prompt Guidance */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div className="sm:col-span-2 space-y-1">
+                <label className="block text-xs font-bold text-slate-700">
+                  Optional Extraction Notes / Column Hints
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. '2-column exhibitor list', 'Extract +91 numbers and websites'"
+                  value={customPrompt}
+                  onChange={(e) => setCustomPrompt(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-700">
+                  AI OCR Speed / Accuracy Mode
+                </label>
+                <div className="flex bg-slate-100 p-1 rounded-xl text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setDeepScan(false)}
+                    className={`flex-1 py-1.5 px-2 rounded-lg transition-all ${
+                      !deepScan
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Fast HD
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeepScan(true)}
+                    className={`flex-1 py-1.5 px-2 rounded-lg transition-all ${
+                      deepScan
+                        ? 'bg-slate-900 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    title="Extra reasoning pass for severely blurred or handwritten sheets"
+                  >
+                    Deep Blur
+                  </button>
+                </div>
+              </div>
             </div>
 
             {extractError && (
@@ -1451,12 +1499,17 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                 {isExtracting ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>{extractProgress?.message || 'Gemini AI Reading Document...'}</span>
+                    <span>
+                      {extractProgress?.message || 'Gemini AI Reading Document...'}
+                      {extractElapsedSec > 0 ? ` (${extractElapsedSec}s)` : ''}
+                    </span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4 text-blue-200" />
-                    <span>Extract {capturedFiles.length} Page(s) with High-Res OCR</span>
+                    <span>
+                      Extract {capturedFiles.length} Page(s) ({deepScan ? 'Deep Blur OCR' : 'Fast HD OCR'})
+                    </span>
                   </>
                 )}
               </button>

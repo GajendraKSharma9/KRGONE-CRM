@@ -312,15 +312,15 @@ export async function processDocumentImage(
   const baseW = rotated ? sh : sw;
   const baseH = rotated ? sw : sh;
 
-  const maxDim = options.maxDimension || 3072;
+  const maxDim = options.maxDimension || 2048;
   const longEdge = Math.max(baseW, baseH);
 
-  // Upscale low-res webcam frames (e.g. 720p/1080p) slightly up to 1.4x so sharpening has room for micro text
+  // Upscale low-res webcam frames (e.g. 720p) slightly up to 1.4x so sharpening has room for micro text
   let scale = 1;
   if (longEdge > maxDim) {
     scale = maxDim / longEdge;
-  } else if (longEdge < 1700 && options.filter !== 'original') {
-    scale = Math.min(1.5, 2200 / longEdge);
+  } else if (longEdge < 1450 && options.filter !== 'original') {
+    scale = Math.min(1.4, 1920 / longEdge);
   }
 
   const outW = Math.max(64, Math.round(baseW * scale));
@@ -360,9 +360,12 @@ export async function processDocumentImage(
     ctx.putImageData(imgData, 0, 0);
   }
 
-  // High-fidelity JPEG keeps crisp stroke edges without oversized base64 payloads
-  const quality = Math.max(outW, outH) > 2400 ? 0.92 : 0.94;
-  const outputDataUrl = canvas.toDataURL('image/jpeg', quality);
+  // Balanced JPEG keeps micro-text strokes crisp while staying compact (<1.5MB) for fast OCR upload
+  const primaryQuality = Math.max(outW, outH) > 1800 ? 0.85 : 0.88;
+  let outputDataUrl = canvas.toDataURL('image/jpeg', primaryQuality);
+  if (outputDataUrl.length > 2_000_000) {
+    outputDataUrl = canvas.toDataURL('image/jpeg', 0.78);
+  }
 
   return {
     dataUrl: outputDataUrl,

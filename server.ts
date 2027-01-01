@@ -18,8 +18,9 @@ async function startServer() {
   function getGenAI() {
     const apiKey = (
       process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_API_KEY ||
       process.env.VITE_GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
       ""
     ).trim();
     if (!apiKey) {
@@ -169,7 +170,7 @@ async function startServer() {
   // API Route for AI OCR & Document Extraction (Images / Camera Photos / PDFs)
   app.post("/api/extract-leads", async (req, res) => {
     try {
-      const { files, customPrompt } = req.body;
+      const { files, customPrompt, deepScan } = req.body;
 
       if (!files || !Array.isArray(files) || files.length === 0) {
         return res.status(400).json({ error: "No files provided for extraction." });
@@ -194,28 +195,17 @@ async function startServer() {
         };
       });
 
-      const systemInstruction = `You are a precision forensic OCR & B2B Document Extraction specialist built for reading dense A4 printed directories, multi-column contact tables, exhibitor lists, trade-fair registers, visiting cards, invoices, handwritten sheets, and multi-page PDFs—including micro 6pt–9pt text and slightly soft or low-contrast captures.
+      const systemInstruction = `You are a precision B2B OCR & Document Extraction engine for A4 directories, multi-column contact tables, exhibitor lists, visiting cards, and multi-page PDFs (including small 6pt–9pt or slightly soft text).
 
-EXTRACTION PROTOCOL:
-1. Scan EVERY page systematically: top-to-bottom, left-to-right, column-by-column, row-by-row, plus headers, footers, and margins. Never truncate long A4 tables—extract ALL distinct company/contact rows present.
-2. Recover micro/slightly-blurred characters carefully using structural context:
-   - Phone/Mobile: Validate digit shapes carefully (0 vs O, 1 vs I/l, 8 vs B, 5 vs S, 2 vs Z). Preserve '+91' or local STD/extension codes when shown, and extract primary mobile/phone cleanly.
-   - Email & Website: Cross-verify domain spelling between companyName, email domain, and website URL (e.g., fix '.c0m' -> '.com', 'rn' vs 'm' using company/person spelling context). Include full URL with https:// if website or domain (www....) is printed.
-   - Multi-line table cells: Merge wrapped lines belonging to the same row accurately without mixing adjacent rows.
-3. For each extracted record provide:
-   - companyName: Business/firm/organization name (or person name if sole proprietor with no firm name)
-   - contactPerson: Full name of contact/owner/director/representative (with title stripped if clean, or concise)
-   - mobile: Phone or mobile number (cleanly formatted, primary number if multiple)
-   - email: Email address
-   - website: Company website URL if printed (empty string '' if absent)
-   - industry: Best-matching industry category (e.g., 'Manufacturing', 'Healthcare', 'Technology', 'Retail', 'Services', 'Real Estate', 'Hospitality', 'Construction', 'Finance', 'General')
-   - status: One of 'New', 'Won', 'Lost' (default 'New')
-
-Use '' for genuinely missing fields rather than guessing fake values. Return strictly the JSON array matching the schema.`;
+Rules:
+- Scan all pages top-to-bottom, left-to-right across every column and row without truncating long lists.
+- Disambiguate fine print accurately (0 vs O, 1 vs I/l, 8 vs B, '.com' domains, wrapped table rows).
+- Fields per record: companyName (business/firm or sole proprietor name), contactPerson, mobile (primary phone/mobile), email, website (full URL with https:// if printed, else ''), industry ('Manufacturing', 'Healthcare', 'Technology', 'Retail', 'Services', 'Real Estate', 'Hospitality', 'Construction', 'Finance', or 'General'), status ('New', 'Won', or 'Lost', default 'New').
+- Use '' for missing fields rather than guessing. Return strictly the JSON array matching the schema.`;
 
       const userPrompt = customPrompt
-        ? `Extract every business/contact record from the attached document(s), paying close attention to small/fine print. User instructions: ${customPrompt}`
-        : `Extract every business/contact record from the attached document(s), scanning all rows, columns, and small/fine print thoroughly.`;
+        ? `Extract every business/contact record from the attached document(s). Notes: ${customPrompt}`
+        : `Extract every business/contact record from all columns and rows of the attached document(s).`;
 
       inputBlocks.push({
         type: "text",
@@ -227,7 +217,7 @@ Use '' for genuinely missing fields rather than guessing fake values. Return str
         input: inputBlocks,
         system_instruction: systemInstruction,
         generation_config: {
-          thinking_level: "high",
+          thinking_level: deepScan ? "medium" : "low",
         },
         store: false,
         response_format: {
