@@ -7,7 +7,8 @@ import {
   deleteDoc,
   query,
   where,
-  writeBatch
+  writeBatch,
+  onSnapshot
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { Business, ContactCategory } from '../types';
@@ -176,6 +177,64 @@ export function buildMergedCategories(
 }
 
 export const categoryService = {
+  subscribeToCategories(
+    organizationId: string,
+    onUpdate: (items: ContactCategory[]) => void
+  ): () => void {
+    if (!organizationId) {
+      onUpdate([]);
+      return () => {};
+    }
+
+    if (isDemoSession() || organizationId === DEMO_ORG_ID) {
+      const items = getLocalStore(DEMO_ORG_ID)
+        .filter((c) => c.organizationId === DEMO_ORG_ID)
+        .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+      onUpdate(items);
+      return () => {};
+    }
+
+    const q = query(
+      collection(db, COLLECTION_NAME),
+      where('organizationId', '==', organizationId)
+    );
+
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const firestoreList: ContactCategory[] = [];
+        snapshot.forEach((docSnap) => {
+          firestoreList.push({
+            id: docSnap.id,
+            ...docSnap.data()
+          } as ContactCategory);
+        });
+
+        const allLocal = getLocalStore();
+        const otherOrgs = allLocal.filter((c) => c.organizationId !== organizationId);
+        const localOnly = allLocal.filter(
+          (c) => c.organizationId === organizationId && c.id?.startsWith('local_')
+        );
+
+        const map = new Map<string, ContactCategory>();
+        [...localOnly, ...firestoreList].forEach((c) => {
+          if (c.id) map.set(c.id, c);
+        });
+
+        const merged = Array.from(map.values()).sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+        saveLocalStore([...otherOrgs, ...merged]);
+        onUpdate(merged);
+      },
+      (error) => {
+        console.warn('Real-time categories subscription error:', error);
+        const cached = getLocalStore()
+          .filter((c) => c.organizationId === organizationId)
+          .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+        onUpdate(cached);
+      }
+    );
+  },
+
   async getCategories(organizationId: string): Promise<ContactCategory[]> {
     if (!organizationId) return [];
 
@@ -186,6 +245,7 @@ export const categoryService = {
     }
 
     let firestoreList: ContactCategory[] = [];
+    let fetchSucceeded = false;
     try {
       const q = query(
         collection(db, COLLECTION_NAME),
@@ -198,20 +258,29 @@ export const categoryService = {
           ...docSnap.data()
         } as ContactCategory);
       });
+      fetchSucceeded = true;
     } catch (error) {
       console.warn('Firestore getCategories failed, using local cache:', error);
     }
 
-    const localList = getLocalStore().filter((c) => c.organizationId === organizationId);
-    const map = new Map<string, ContactCategory>();
-    [...localList, ...firestoreList].forEach((c) => {
-      if (c.id) map.set(c.id, c);
-    });
+    if (fetchSucceeded) {
+      const allLocal = getLocalStore();
+      const otherOrgs = allLocal.filter((c) => c.organizationId !== organizationId);
+      const localOnly = allLocal.filter(
+        (c) => c.organizationId === organizationId && c.id?.startsWith('local_')
+      );
+      const map = new Map<string, ContactCategory>();
+      [...localOnly, ...firestoreList].forEach((c) => {
+        if (c.id) map.set(c.id, c);
+      });
+      const merged = Array.from(map.values()).sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+      saveLocalStore([...otherOrgs, ...merged]);
+      return merged;
+    }
 
-    const merged = Array.from(map.values()).sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
-    const otherOrgs = getLocalStore().filter((c) => c.organizationId !== organizationId);
-    saveLocalStore([...otherOrgs, ...merged]);
-    return merged;
+    return getLocalStore()
+      .filter((c) => c.organizationId === organizationId)
+      .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
   },
 
   async saveCategory(

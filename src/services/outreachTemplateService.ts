@@ -181,6 +181,7 @@ export const outreachTemplateService = {
     }
 
     let firestoreList: OutreachPreset[] = [];
+    let fetchSucceeded = false;
     try {
       const q = query(
         collection(db, PRESETS_COLLECTION),
@@ -193,25 +194,31 @@ export const outreachTemplateService = {
           ...docSnap.data()
         } as OutreachPreset);
       });
+      fetchSucceeded = true;
     } catch (error) {
       console.warn('Firestore getPresets failed, using local cache:', error);
     }
 
-    const localList = getLocalPresets().filter((p) => p.organizationId === organizationId);
-    const map = new Map<string, OutreachPreset>();
-    [...localList, ...firestoreList].forEach((p) => {
-      if (p.id) map.set(p.id, p);
-    });
+    if (fetchSucceeded) {
+      const allLocal = getLocalPresets();
+      const otherOrgs = allLocal.filter((p) => p.organizationId !== organizationId);
+      const localOnly = allLocal.filter(
+        (p) => p.organizationId === organizationId && p.id?.startsWith('local_')
+      );
+      const map = new Map<string, OutreachPreset>();
+      [...localOnly, ...firestoreList].forEach((p) => {
+        if (p.id) map.set(p.id, p);
+      });
+      const merged = Array.from(map.values()).sort(
+        (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
+      );
+      saveLocalPresets([...otherOrgs, ...merged]);
+      return merged;
+    }
 
-    const merged = Array.from(map.values()).sort(
-      (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
-    );
-
-    // Keep global store synced for current org + other orgs
-    const otherOrgs = getLocalPresets().filter((p) => p.organizationId !== organizationId);
-    saveLocalPresets([...otherOrgs, ...merged]);
-
-    return merged;
+    return getLocalPresets()
+      .filter((p) => p.organizationId === organizationId)
+      .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime());
   },
 
   async savePreset(

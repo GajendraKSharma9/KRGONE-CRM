@@ -67,6 +67,7 @@ export const performanceService = {
       return getLocalItems<KPI>(LOCAL_KPIS_KEY, DEMO_ORG_ID).filter(k => k.organizationId === DEMO_ORG_ID);
     }
     let firestoreList: KPI[] = [];
+    let fetchSucceeded = false;
 
     try {
       const q = query(
@@ -77,46 +78,18 @@ export const performanceService = {
       snapshot.forEach((d) => {
         firestoreList.push({ id: d.id, ...d.data() } as KPI);
       });
+      fetchSucceeded = true;
     } catch (err) {
-      console.warn('Firestore getKPIs failed, fallback to collection query:', err);
-      try {
-        const snapshot = await getDocs(collection(db, KPIS_COL));
-        snapshot.forEach((d) => {
-          const data = d.data();
-          if (data.organizationId === organizationId) {
-            firestoreList.push({ id: d.id, ...data } as KPI);
-          }
-        });
-      } catch (fallbackErr) {
-        console.warn('Fallback Firestore collection fetch failed:', fallbackErr);
-      }
+      console.warn('Firestore getKPIs failed, falling back to local cache:', err);
     }
 
-    // Merge with local storage and sync local-only items to Firestore
-    const localList = getLocalItems<KPI>(LOCAL_KPIS_KEY).filter(k => k.organizationId === organizationId);
-    const map = new Map<string, KPI>();
-    firestoreList.forEach(k => map.set(k.id, k));
-
-    for (const localKpi of localList) {
-      if (!map.has(localKpi.id)) {
-        try {
-          await setDoc(doc(db, KPIS_COL, localKpi.id), {
-            organizationId: localKpi.organizationId,
-            name: localKpi.name,
-            unit: localKpi.unit,
-            kpiType: localKpi.kpiType,
-            active: localKpi.active,
-            createdAt: localKpi.createdAt || new Date().toISOString()
-          });
-        } catch (e) {
-          console.warn(`Failed to sync local KPI ${localKpi.id} to Firestore:`, e);
-        }
-        map.set(localKpi.id, localKpi);
-      }
+    if (!fetchSucceeded) {
+      return getLocalItems<KPI>(LOCAL_KPIS_KEY).filter((k) => k.organizationId === organizationId);
     }
-    let combined = Array.from(map.values());
 
-    // Auto-seed defaults if list is completely empty
+    const combined = [...firestoreList];
+
+    // Auto-seed defaults only if Firestore has zero KPIs for this org
     if (combined.length === 0) {
       const now = new Date().toISOString();
       for (const item of DEFAULT_KPIS) {
@@ -131,7 +104,6 @@ export const performanceService = {
           createdAt: now
         };
         combined.push(seedKpi);
-        // Try creating on Firestore asynchronously
         try {
           await setDoc(doc(db, KPIS_COL, id), {
             organizationId,
@@ -147,7 +119,8 @@ export const performanceService = {
       }
     }
 
-    saveLocalItems(LOCAL_KPIS_KEY, combined);
+    const otherOrgs = getLocalItems<KPI>(LOCAL_KPIS_KEY).filter((k) => k.organizationId !== organizationId);
+    saveLocalItems(LOCAL_KPIS_KEY, [...otherOrgs, ...combined]);
     return combined;
   },
 
@@ -220,6 +193,7 @@ export const performanceService = {
         .filter(t => t.organizationId === DEMO_ORG_ID && (!period || t.period === period));
     }
     let firestoreList: SalesTarget[] = [];
+    let fetchSucceeded = false;
 
     try {
       let q = query(
@@ -233,49 +207,22 @@ export const performanceService = {
       snapshot.forEach((d) => {
         firestoreList.push({ id: d.id, ...d.data() } as SalesTarget);
       });
+      fetchSucceeded = true;
     } catch (err) {
-      console.warn('Firestore getTargets failed, fallback to collection query:', err);
-      try {
-        const snapshot = await getDocs(collection(db, TARGETS_COL));
-        snapshot.forEach((d) => {
-          const data = d.data();
-          if (data.organizationId === organizationId && (!period || data.period === period)) {
-            firestoreList.push({ id: d.id, ...data } as SalesTarget);
-          }
-        });
-      } catch (fallbackErr) {
-        console.warn('Fallback Firestore collection fetch failed:', fallbackErr);
-      }
+      console.warn('Firestore getTargets failed, falling back to local cache:', err);
     }
 
-    const localList = getLocalItems<SalesTarget>(LOCAL_TARGETS_KEY).filter(t => t.organizationId === organizationId && (!period || t.period === period));
-    const map = new Map<string, SalesTarget>();
-    firestoreList.forEach(t => map.set(t.id, t));
-
-    for (const localTarget of localList) {
-      if (!map.has(localTarget.id)) {
-        try {
-          await setDoc(doc(db, TARGETS_COL, localTarget.id), {
-            organizationId: localTarget.organizationId,
-            salespersonUid: localTarget.salespersonUid,
-            salespersonName: localTarget.salespersonName,
-            kpiId: localTarget.kpiId,
-            kpiName: localTarget.kpiName,
-            period: localTarget.period,
-            targetValue: localTarget.targetValue,
-            managerComment: localTarget.managerComment || '',
-            createdAt: localTarget.createdAt || new Date().toISOString()
-          });
-        } catch (e) {
-          console.warn(`Failed to sync local target ${localTarget.id} to Firestore:`, e);
-        }
-        map.set(localTarget.id, localTarget);
-      }
+    if (!fetchSucceeded) {
+      return getLocalItems<SalesTarget>(LOCAL_TARGETS_KEY).filter(
+        (t) => t.organizationId === organizationId && (!period || t.period === period)
+      );
     }
-    const combined = Array.from(map.values());
 
-    saveLocalItems(LOCAL_TARGETS_KEY, combined);
-    return combined;
+    const otherOrgs = getLocalItems<SalesTarget>(LOCAL_TARGETS_KEY).filter(
+      (t) => t.organizationId !== organizationId || (period && t.period !== period)
+    );
+    saveLocalItems(LOCAL_TARGETS_KEY, [...otherOrgs, ...firestoreList]);
+    return firestoreList;
   },
 
   async setTarget(
@@ -380,6 +327,7 @@ export const performanceService = {
         .filter(a => a.organizationId === DEMO_ORG_ID);
     }
     let firestoreList: AchievementEntry[] = [];
+    let fetchSucceeded = false;
 
     try {
       const q = query(
@@ -390,52 +338,22 @@ export const performanceService = {
       snapshot.forEach((d) => {
         firestoreList.push({ id: d.id, ...d.data() } as AchievementEntry);
       });
+      fetchSucceeded = true;
     } catch (err) {
-      console.warn('Firestore getAchievements failed, fallback to collection query:', err);
-      try {
-        const snapshot = await getDocs(collection(db, ACHIEVEMENTS_COL));
-        snapshot.forEach((d) => {
-          const data = d.data();
-          if (data.organizationId === organizationId) {
-            firestoreList.push({ id: d.id, ...data } as AchievementEntry);
-          }
-        });
-      } catch (fallbackErr) {
-        console.warn('Fallback Firestore collection fetch failed:', fallbackErr);
-      }
+      console.warn('Firestore getAchievements failed, falling back to local cache:', err);
     }
 
-    const localList = getLocalItems<AchievementEntry>(LOCAL_ACHIEVEMENTS_KEY).filter(a => a.organizationId === organizationId);
-    const map = new Map<string, AchievementEntry>();
-    firestoreList.forEach(a => map.set(a.id, a));
-
-    for (const localAch of localList) {
-      if (!map.has(localAch.id)) {
-        try {
-          await setDoc(doc(db, ACHIEVEMENTS_COL, localAch.id), {
-            organizationId: localAch.organizationId,
-            salespersonUid: localAch.salespersonUid,
-            salespersonName: localAch.salespersonName,
-            kpiId: localAch.kpiId,
-            kpiName: localAch.kpiName,
-            value: localAch.value,
-            date: localAch.date,
-            customerClient: localAch.customerClient || '',
-            product: localAch.product || '',
-            supportingReference: localAch.supportingReference || '',
-            notes: localAch.notes || '',
-            createdAt: localAch.createdAt || new Date().toISOString()
-          });
-        } catch (e) {
-          console.warn(`Failed to sync local achievement ${localAch.id} to Firestore:`, e);
-        }
-        map.set(localAch.id, localAch);
-      }
+    if (!fetchSucceeded) {
+      return getLocalItems<AchievementEntry>(LOCAL_ACHIEVEMENTS_KEY).filter(
+        (a) => a.organizationId === organizationId
+      );
     }
-    const combined = Array.from(map.values());
 
-    saveLocalItems(LOCAL_ACHIEVEMENTS_KEY, combined);
-    return combined;
+    const otherOrgs = getLocalItems<AchievementEntry>(LOCAL_ACHIEVEMENTS_KEY).filter(
+      (a) => a.organizationId !== organizationId
+    );
+    saveLocalItems(LOCAL_ACHIEVEMENTS_KEY, [...otherOrgs, ...firestoreList]);
+    return firestoreList;
   },
 
   async addAchievement(
@@ -608,6 +526,7 @@ export const performanceService = {
         .filter(r => r.organizationId === DEMO_ORG_ID);
     }
     let firestoreList: TeamReview[] = [];
+    let fetchSucceeded = false;
 
     try {
       const q = query(
@@ -618,59 +537,22 @@ export const performanceService = {
       snapshot.forEach((d) => {
         firestoreList.push({ id: d.id, ...d.data() } as TeamReview);
       });
+      fetchSucceeded = true;
     } catch (err) {
-      console.warn('Firestore getTeamReviews failed, fallback to collection query:', err);
-      try {
-        const snapshot = await getDocs(collection(db, REVIEWS_COL));
-        snapshot.forEach((d) => {
-          const data = d.data();
-          if (data.organizationId === organizationId) {
-            firestoreList.push({ id: d.id, ...data } as TeamReview);
-          }
-        });
-      } catch (fallbackErr) {
-        console.warn('Fallback Firestore collection fetch failed:', fallbackErr);
-      }
+      console.warn('Firestore getTeamReviews failed, falling back to local cache:', err);
     }
 
-    const localList = getLocalItems<TeamReview>(LOCAL_REVIEWS_KEY).filter(r => r.organizationId === organizationId);
-    const map = new Map<string, TeamReview>();
-    firestoreList.forEach(r => map.set(r.id!, r));
-
-    for (const localReview of localList) {
-      if (localReview.id && !map.has(localReview.id)) {
-        try {
-          await setDoc(doc(db, REVIEWS_COL, localReview.id), {
-            organizationId: localReview.organizationId,
-            salespersonUid: localReview.salespersonUid,
-            salespersonName: localReview.salespersonName,
-            kpiId: localReview.kpiId,
-            kpiName: localReview.kpiName,
-            target: localReview.target,
-            achievement: localReview.achievement,
-            gap: localReview.gap,
-            completionPercentage: localReview.completionPercentage,
-            status: localReview.status,
-            reason: localReview.reason || '',
-            managerComment: localReview.managerComment || '',
-            actionPlan: localReview.actionPlan || '',
-            reviewDate: localReview.reviewDate,
-            nextReviewDate: localReview.nextReviewDate,
-            reviewStatus: localReview.reviewStatus,
-            createdBy: localReview.createdBy,
-            createdAt: localReview.createdAt || new Date().toISOString(),
-            updatedAt: localReview.updatedAt || new Date().toISOString()
-          });
-        } catch (e) {
-          console.warn(`Failed to sync local review ${localReview.id} to Firestore:`, e);
-        }
-        map.set(localReview.id, localReview);
-      }
+    if (!fetchSucceeded) {
+      return getLocalItems<TeamReview>(LOCAL_REVIEWS_KEY).filter(
+        (r) => r.organizationId === organizationId
+      );
     }
-    const combined = Array.from(map.values());
 
-    saveLocalItems(LOCAL_REVIEWS_KEY, combined);
-    return combined;
+    const otherOrgs = getLocalItems<TeamReview>(LOCAL_REVIEWS_KEY).filter(
+      (r) => r.organizationId !== organizationId
+    );
+    saveLocalItems(LOCAL_REVIEWS_KEY, [...otherOrgs, ...firestoreList]);
+    return firestoreList;
   },
 
   async saveTeamReview(

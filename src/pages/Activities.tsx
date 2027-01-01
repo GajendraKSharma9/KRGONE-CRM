@@ -43,27 +43,32 @@ export const Activities: React.FC<ActivitiesProps> = ({ user }) => {
   });
   const [saving, setSaving] = useState(false);
 
-  const loadData = async () => {
-    if (!user.organizationId) return;
-    try {
-      setLoading(true);
-      setError('');
-      const [acts, bizs] = await Promise.all([
-        activityService.getActivities(user.organizationId),
-        businessService.getBusinesses(user.organizationId)
-      ]);
-      setActivities(acts);
-      setBusinesses(bizs);
-    } catch (err: any) {
-      console.error('Error fetching activities:', err);
-      setError(err.message || 'Failed to load activities.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadData();
+    if (!user.organizationId) return;
+    setLoading(true);
+    setError('');
+
+    const unsubActivities = activityService.subscribeToActivities(
+      user.organizationId,
+      (acts) => {
+        setActivities(acts);
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message || 'Failed to sync activities.');
+        setLoading(false);
+      }
+    );
+
+    const unsubBusinesses = businessService.subscribeToBusinesses(
+      user.organizationId,
+      (bizs) => setBusinesses(bizs)
+    );
+
+    return () => {
+      unsubActivities();
+      unsubBusinesses();
+    };
   }, [user.organizationId]);
 
   // Filtered activities

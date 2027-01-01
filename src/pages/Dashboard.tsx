@@ -109,7 +109,44 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
   };
 
   useEffect(() => {
-    loadDashboardData();
+    if (!user.organizationId) return;
+    setLoading(true);
+    setError('');
+
+    const unsubBusinesses = businessService.subscribeToBusinesses(
+      user.organizationId,
+      (bizData, unCount) => {
+        setBusinesses(bizData);
+        setUnsyncedCount(unCount);
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message || 'Failed to sync dashboard records.');
+        setLoading(false);
+      }
+    );
+
+    const unsubActivities = activityService.subscribeToActivities(
+      user.organizationId,
+      (actData) => setActivities(actData)
+    );
+
+    Promise.all([
+      authService.getTeamMembers(user.organizationId),
+      orgService.getOrganization(user.organizationId),
+      user.uid ? outreachTemplateService.getActiveDraft(user.organizationId, user.uid) : Promise.resolve(null)
+    ])
+      .then(([teamData, orgData, draftData]) => {
+        setTeamMembers(teamData);
+        setOrganization(orgData);
+        if (draftData) setActiveDraft(draftData);
+      })
+      .catch((err) => console.warn('Error loading dashboard metadata:', err));
+
+    return () => {
+      unsubBusinesses();
+      unsubActivities();
+    };
   }, [user.organizationId, user.uid]);
 
   const handleSyncToCloud = async () => {

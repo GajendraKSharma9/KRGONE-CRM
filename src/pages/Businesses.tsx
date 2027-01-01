@@ -86,17 +86,7 @@ function formatWebsiteLabel(raw?: string): string {
 export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const [businesses, setBusinesses] = useState<Business[]>(() => {
-    try {
-      const raw = localStorage.getItem('krg_businesses_store');
-      const parsed = raw ? (JSON.parse(raw) as Business[]) : [];
-      return parsed
-        .filter(b => b.organizationId === user.organizationId || !b.organizationId)
-        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-    } catch {
-      return [];
-    }
-  });
+  const [businesses, setBusinesses] = useState<Business[]>([]);
   const [teamMembers, setTeamMembers] = useState<UserProfile[]>(() => {
     try {
       const raw = localStorage.getItem('krg_users_store');
@@ -106,15 +96,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       return [];
     }
   });
-  const [loading, setLoading] = useState(() => {
-    try {
-      const raw = localStorage.getItem('krg_businesses_store');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return parsed.length === 0;
-    } catch {
-      return true;
-    }
-  });
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
@@ -159,29 +141,11 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
   const [noFollowUpFilter, setNoFollowUpFilter] = useState<boolean>(false);
   const [upcomingFilter, setUpcomingFilter] = useState<boolean>(false);
   const [channelFilter, setChannelFilter] = useState<'All' | 'Email' | 'WhatsApp' | 'Call' | 'MultiTouch' | 'Untouched'>('All');
-  const [allActivities, setAllActivities] = useState<Activity[]>(() => {
-    try {
-      const raw = localStorage.getItem('krg_activities_store');
-      const parsed = raw ? (JSON.parse(raw) as Activity[]) : [];
-      return parsed
-        .filter(a => a.organizationId === user.organizationId || !a.organizationId)
-        .sort((a, b) => new Date(b.activityDate || b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-    } catch {
-      return [];
-    }
-  });
+  const [allActivities, setAllActivities] = useState<Activity[]>([]);
   const [customTagInput, setCustomTagInput] = useState<string>('');
 
   // Two-Level Categories State
-  const [storedCategories, setStoredCategories] = useState<ContactCategory[]>(() => {
-    try {
-      const raw = localStorage.getItem('krg_contact_categories_store');
-      const parsed = raw ? (JSON.parse(raw) as ContactCategory[]) : [];
-      return parsed.filter(c => c.organizationId === user.organizationId);
-    } catch {
-      return [];
-    }
-  });
+  const [storedCategories, setStoredCategories] = useState<ContactCategory[]>([]);
   const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState(false);
   const [quickAddSubName, setQuickAddSubName] = useState('');
   const [showQuickAddSub, setShowQuickAddSub] = useState(false);
@@ -276,13 +240,11 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
     }
   };
 
-  // Load Businesses & Team Members
+  // Load Team Members & Subscribe to Real-Time Businesses / Activities / Categories
   const loadBusinesses = async () => {
     if (!user.organizationId) return;
     try {
-      if (businesses.length === 0) {
-        setLoading(true);
-      }
+      setLoading(true);
       setError('');
       const [data, unCount, team, acts] = await Promise.all([
         businessService.getBusinesses(user.organizationId),
@@ -303,7 +265,45 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
   };
 
   useEffect(() => {
-    loadBusinesses();
+    if (!user.organizationId) return;
+    setLoading(true);
+    setError('');
+
+    const unsubBusinesses = businessService.subscribeToBusinesses(
+      user.organizationId,
+      (data, unCount) => {
+        setBusinesses(data);
+        setUnsyncedCount(unCount);
+        setLoading(false);
+        const validIdSet = new Set(data.map((b) => b.id).filter(Boolean) as string[]);
+        setSelectedIds((prev) => prev.filter((id) => validIdSet.has(id)));
+      },
+      (err) => {
+        setError(err.message || 'Failed to sync businesses with Cloud Database.');
+        setLoading(false);
+      }
+    );
+
+    const unsubActivities = activityService.subscribeToActivities(
+      user.organizationId,
+      (acts) => setAllActivities(acts)
+    );
+
+    const unsubCategories = categoryService.subscribeToCategories(
+      user.organizationId,
+      (cats) => setStoredCategories(cats)
+    );
+
+    authService
+      .getTeamMembers(user.organizationId)
+      .then((team) => setTeamMembers(team))
+      .catch((err) => console.warn('Failed fetching team members:', err));
+
+    return () => {
+      unsubBusinesses();
+      unsubActivities();
+      unsubCategories();
+    };
   }, [user.organizationId]);
 
   useEffect(() => {
@@ -311,18 +311,16 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
     let mounted = true;
     (async () => {
       try {
-        const [draft, presets, cats] = await Promise.all([
+        const [draft, presets] = await Promise.all([
           outreachTemplateService.getActiveDraft(user.organizationId, user.uid),
-          outreachTemplateService.getPresets(user.organizationId),
-          categoryService.getCategories(user.organizationId)
+          outreachTemplateService.getPresets(user.organizationId)
         ]);
         if (mounted) {
           setActiveDraft(draft);
           setOutreachPresets(presets);
-          setStoredCategories(cats);
         }
       } catch (e) {
-        console.warn('Failed loading outreach draft/presets/categories:', e);
+        console.warn('Failed loading outreach draft/presets:', e);
       }
     })();
     return () => {
@@ -1042,7 +1040,8 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       showSuccess('Business deleted successfully.');
     } catch (err: any) {
       console.error('Error deleting business:', err);
-      alert('Failed to delete business: ' + err.message);
+      setIsDeleteModalOpen(false);
+      setError('Failed to delete business: ' + (err.message || 'Unknown error'));
     } finally {
       setSaving(false);
     }
@@ -1051,17 +1050,19 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
   // Confirm Bulk Delete Businesses
   const handleBulkDeleteConfirm = async () => {
     if (selectedIds.length === 0) return;
+    const idsToRemove = [...selectedIds];
 
     try {
       setSaving(true);
-      await Promise.all(selectedIds.map(id => businessService.deleteBusiness(id)));
-      setBusinesses(prev => prev.filter(b => b.id && !selectedIds.includes(b.id)));
+      await businessService.deleteBusinessesBatch(idsToRemove);
+      const removedSet = new Set(idsToRemove);
+      setBusinesses(prev => prev.filter(b => b.id && !removedSet.has(b.id)));
       setSelectedIds([]);
       setIsBulkDeleteModalOpen(false);
-      showSuccess(`Successfully deleted ${selectedIds.length} business record(s).`);
+      showSuccess(`Successfully deleted ${idsToRemove.length} business record(s).`);
     } catch (err: any) {
       console.error('Error deleting businesses in bulk:', err);
-      alert('Failed to delete some business records: ' + err.message);
+      setError('Failed to delete business records: ' + (err.message || 'Unknown error'));
     } finally {
       setSaving(false);
     }

@@ -1,11 +1,13 @@
-import { 
-  collection, 
-  doc, 
-  getDocs, 
-  addDoc, 
-  deleteDoc, 
-  query, 
-  where 
+import {
+  collection,
+  doc,
+  getDocs,
+  addDoc,
+  deleteDoc,
+  query,
+  where,
+  limit,
+  onSnapshot
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { Activity } from '../types';
@@ -14,6 +16,7 @@ import { DEMO_ORG_ID, DEMO_STORAGE_KEYS, isDemoSession } from './demoService';
 
 const COLLECTION_NAME = 'activities';
 const LOCAL_STORAGE_KEY = 'krg_activities_store';
+const LOCAL_CHANGE_EVENT = 'krg_activities_updated';
 
 function getStorageKey(organizationId?: string): string {
   return isDemoSession() || organizationId === DEMO_ORG_ID
@@ -32,15 +35,23 @@ function getLocalStore(organizationId?: string): Activity[] {
 
 function saveLocalStore(items: Activity[], organizationId?: string): void {
   try {
-    localStorage.setItem(getStorageKey(organizationId), JSON.stringify(items));
+    const key = getStorageKey(organizationId);
+    localStorage.setItem(key, JSON.stringify(items));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(LOCAL_CHANGE_EVENT, { detail: { key } }));
+    }
   } catch (e) {
     console.warn('Failed to save activities to localStorage:', e);
   }
 }
 
+function isLocalOnlyId(id?: string): boolean {
+  return !id || id.startsWith('act_') || id.startsWith('demo_');
+}
+
 function mergeUniqueActivities(items: Activity[]): Activity[] {
   const map = new Map<string, Activity>();
-  items.forEach(item => {
+  items.forEach((item) => {
     if (item.id) {
       map.set(item.id, item);
     }
@@ -48,25 +59,118 @@ function mergeUniqueActivities(items: Activity[]): Activity[] {
   return Array.from(map.values());
 }
 
+function sortActivitiesDesc(items: Activity[]): Activity[] {
+  return [...items].sort(
+    (a, b) =>
+      new Date(b.activityDate || b.createdAt || 0).getTime() -
+      new Date(a.activityDate || a.createdAt || 0).getTime()
+  );
+}
+
+function reconcileActivitiesWithCache(organizationId: string, firestoreList: Activity[]): Activity[] {
+  const allLocal = getLocalStore();
+  const otherOrgs = allLocal.filter(
+    (a) => a.organizationId && a.organizationId !== organizationId
+  );
+
+  const firestoreIds = new Set(firestoreList.map((a) => a.id).filter(Boolean));
+  const localUnsynced = allLocal.filter((a) => {
+    const belongs = a.organizationId === organizationId || !a.organizationId;
+    if (!belongs) return false;
+    return isLocalOnlyId(a.id) && !firestoreIds.has(a.id);
+  });
+
+  const mergedOrg = sortActivitiesDesc(mergeUniqueActivities([...firestoreList, ...localUnsynced]));
+  saveLocalStore([...otherOrgs, ...mergedOrg]);
+  return mergedOrg;
+}
+
 export const activityService = {
+  // Real-time cross-browser listener for activities
+  subscribeToActivities(
+    organizationId: string,
+    onUpdate: (items: Activity[]) => void,
+    onError?: (err: Error) => void
+  ): () => void {
+    if (!organizationId) {
+      onUpdate([]);
+      return () => {};
+    }
+
+    if (isDemoSession() || organizationId === DEMO_ORG_ID) {
+      const emitDemo = () => {
+        onUpdate(
+          sortActivitiesDesc(
+            getLocalStore(DEMO_ORG_ID).filter((a) => a.organizationId === DEMO_ORG_ID)
+          )
+        );
+      };
+      emitDemo();
+
+      const onStorage = (e: StorageEvent) => {
+        if (!e.key || e.key === DEMO_STORAGE_KEYS.activities) emitDemo();
+      };
+      const onCustom = (e: Event) => {
+        const detail = (e as CustomEvent).detail;
+        if (!detail?.key || detail.key === DEMO_STORAGE_KEYS.activities) emitDemo();
+      };
+
+      window.addEventListener('storage', onStorage);
+      window.addEventListener(LOCAL_CHANGE_EVENT, onCustom);
+      return () => {
+        window.removeEventListener('storage', onStorage);
+        window.removeEventListener(LOCAL_CHANGE_EVENT, onCustom);
+      };
+    }
+
+    const q = query(
+      collection(db, COLLECTION_NAME),
+      where('organizationId', '==', organizationId),
+      limit(1000)
+    );
+
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const firestoreList: Activity[] = [];
+        snapshot.forEach((docSnap) => {
+          firestoreList.push({
+            id: docSnap.id,
+            ...docSnap.data()
+          } as Activity);
+        });
+        const merged = reconcileActivitiesWithCache(organizationId, firestoreList);
+        onUpdate(merged);
+      },
+      (err) => {
+        console.error('Real-time activities subscription error:', err);
+        const cached = sortActivitiesDesc(
+          getLocalStore().filter((a) => a.organizationId === organizationId)
+        );
+        onUpdate(cached);
+        onError?.(err instanceof Error ? err : new Error(String(err)));
+      }
+    );
+  },
+
   // Get all activities for an organization
   async getActivities(organizationId: string): Promise<Activity[]> {
     if (!organizationId) return [];
 
     if (isDemoSession() || organizationId === DEMO_ORG_ID) {
-      return getLocalStore(DEMO_ORG_ID)
-        .filter(a => a.organizationId === DEMO_ORG_ID)
-        .sort((a, b) => new Date(b.activityDate || b.createdAt || 0).getTime() - new Date(a.activityDate || a.createdAt || 0).getTime());
+      return sortActivitiesDesc(
+        getLocalStore(DEMO_ORG_ID).filter((a) => a.organizationId === DEMO_ORG_ID)
+      );
     }
 
     let firestoreList: Activity[] = [];
+    let fetchSucceeded = false;
 
     try {
       const q = query(
         collection(db, COLLECTION_NAME),
         where('organizationId', '==', organizationId)
       );
-
       const snapshot = await getDocs(q);
       snapshot.forEach((docSnap) => {
         firestoreList.push({
@@ -74,33 +178,19 @@ export const activityService = {
           ...docSnap.data()
         } as Activity);
       });
+      fetchSucceeded = true;
     } catch (error) {
-      console.warn('Query with where clause failed in getActivities, attempting fallback fetch:', error);
-      try {
-        const snapshot = await getDocs(collection(db, COLLECTION_NAME));
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data();
-          if (!organizationId || data.organizationId === organizationId) {
-            firestoreList.push({
-              id: docSnap.id,
-              ...data
-            } as Activity);
-          }
-        });
-      } catch (fallbackError) {
-        console.warn('Firestore fetch failed in getActivities, relying on local storage:', fallbackError);
-      }
+      console.warn('Firestore fetch failed in getActivities, relying on local cache:', error);
     }
 
-    const localStore = getLocalStore();
-    const filteredLocal = localStore.filter(a => a.organizationId === organizationId || !a.organizationId);
+    if (fetchSucceeded) {
+      return reconcileActivitiesWithCache(organizationId, firestoreList);
+    }
 
-    const combined = mergeUniqueActivities([...firestoreList, ...filteredLocal]);
-    saveLocalStore(combined);
-
-    return combined.sort((a, b) => 
-      new Date(b.activityDate || b.createdAt || 0).getTime() - new Date(a.activityDate || a.createdAt || 0).getTime()
+    const filteredLocal = getLocalStore().filter(
+      (a) => a.organizationId === organizationId || !a.organizationId
     );
+    return sortActivitiesDesc(mergeUniqueActivities(filteredLocal));
   },
 
   // Get activities for a specific business
@@ -108,19 +198,19 @@ export const activityService = {
     if (!businessId) return [];
 
     if (isDemoSession()) {
-      return getLocalStore(DEMO_ORG_ID)
-        .filter(a => a.businessId === businessId)
-        .sort((a, b) => new Date(b.activityDate || b.createdAt || 0).getTime() - new Date(a.activityDate || a.createdAt || 0).getTime());
+      return sortActivitiesDesc(
+        getLocalStore(DEMO_ORG_ID).filter((a) => a.businessId === businessId)
+      );
     }
 
     let firestoreList: Activity[] = [];
+    let fetchSucceeded = false;
 
     try {
       const q = query(
         collection(db, COLLECTION_NAME),
         where('businessId', '==', businessId)
       );
-
       const snapshot = await getDocs(q);
       snapshot.forEach((docSnap) => {
         firestoreList.push({
@@ -128,32 +218,19 @@ export const activityService = {
           ...docSnap.data()
         } as Activity);
       });
+      fetchSucceeded = true;
     } catch (error) {
-      console.warn('Query in getActivitiesByBusiness failed, attempting collection fetch:', error);
-      try {
-        const snapshot = await getDocs(collection(db, COLLECTION_NAME));
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data();
-          if (data.businessId === businessId) {
-            firestoreList.push({
-              id: docSnap.id,
-              ...data
-            } as Activity);
-          }
-        });
-      } catch (fallbackError) {
-        console.warn('Firestore fetch failed in getActivitiesByBusiness, relying on local storage:', fallbackError);
-      }
+      console.warn('Query in getActivitiesByBusiness failed, relying on local cache:', error);
     }
 
-    const localStore = getLocalStore();
-    const filteredLocal = localStore.filter(a => a.businessId === businessId);
+    if (fetchSucceeded) {
+      const localUnsynced = getLocalStore().filter(
+        (a) => a.businessId === businessId && isLocalOnlyId(a.id)
+      );
+      return sortActivitiesDesc(mergeUniqueActivities([...firestoreList, ...localUnsynced]));
+    }
 
-    const combined = mergeUniqueActivities([...firestoreList, ...filteredLocal]);
-
-    return combined.sort((a, b) => 
-      new Date(b.activityDate || b.createdAt || 0).getTime() - new Date(a.activityDate || a.createdAt || 0).getTime()
-    );
+    return sortActivitiesDesc(getLocalStore().filter((a) => a.businessId === businessId));
   },
 
   // Add activity
@@ -177,15 +254,11 @@ export const activityService = {
     if (data.followUpDate) payload.followUpDate = data.followUpDate;
     if (data.nextAction) payload.nextAction = data.nextAction;
 
-    let generatedId = `act_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    let generatedId = `${demo ? 'demo_act' : 'act'}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
     if (!demo) {
-      try {
-        const docRef = await addDoc(collection(db, COLLECTION_NAME), payload);
-        generatedId = docRef.id;
-      } catch (error) {
-        console.warn('Firestore addDoc for activity failed, storing locally:', error);
-      }
+      const docRef = await addDoc(collection(db, COLLECTION_NAME), payload);
+      generatedId = docRef.id;
     }
 
     const newActivity: Activity = {
@@ -194,16 +267,13 @@ export const activityService = {
     } as Activity;
 
     const localStore = getLocalStore(payload.organizationId);
-    localStore.unshift(newActivity);
-    saveLocalStore(localStore, payload.organizationId);
+    saveLocalStore(mergeUniqueActivities([newActivity, ...localStore]), payload.organizationId);
 
-    // If followUpDate or nextAction or outcome is provided, update parent business
     if (data.businessId) {
       const bizUpdate: Record<string, any> = {};
       if (data.followUpDate) bizUpdate.nextFollowUpDate = data.followUpDate;
       if (data.nextAction) bizUpdate.nextAction = data.nextAction;
-      
-      // Auto-update lead status to CONTACTED if it was NEW
+
       if (data.outcome) {
         try {
           const biz = await businessService.getBusinessById(data.businessId);
@@ -216,7 +286,7 @@ export const activityService = {
       }
 
       if (Object.keys(bizUpdate).length > 0) {
-        businessService.updateBusiness(data.businessId, bizUpdate).catch(err => {
+        businessService.updateBusiness(data.businessId, bizUpdate).catch((err) => {
           console.warn('Failed to auto-update business follow-up from activity:', err);
         });
       }
@@ -227,17 +297,17 @@ export const activityService = {
 
   // Delete activity
   async deleteActivity(id: string): Promise<void> {
-    if (!isDemoSession()) {
+    if (!id) return;
+    const demo = isDemoSession() || id.startsWith('demo_');
+
+    if (!demo && !isLocalOnlyId(id)) {
       const docRef = doc(db, COLLECTION_NAME, id);
-      try {
-        await deleteDoc(docRef);
-      } catch (error) {
-        console.warn('Firestore deleteDoc for activity failed, deleting locally:', error);
-      }
+      await deleteDoc(docRef);
     }
 
-    const localStore = getLocalStore();
-    const filtered = localStore.filter(a => a.id !== id);
-    saveLocalStore(filtered);
+    const storageOrg = demo ? DEMO_ORG_ID : undefined;
+    const localStore = getLocalStore(storageOrg);
+    const filtered = localStore.filter((a) => a.id !== id);
+    saveLocalStore(filtered, storageOrg);
   }
 };
