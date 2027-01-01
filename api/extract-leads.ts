@@ -1,13 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
 
-export const config = {
-  api: {
-    bodyParser: {
-      sizeLimit: "50mb",
-    },
-  },
-};
-
 export default async function handler(req: any, res: any) {
   // Set CORS headers
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -29,10 +21,18 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ error: "No files provided for extraction." });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (
+      process.env.GEMINI_API_KEY ||
+      process.env.VITE_GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      ""
+    ).trim();
+
     if (!apiKey) {
       return res.status(500).json({
-        error: "GEMINI_API_KEY environment variable is not configured on the server. Please add GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).",
+        error:
+          "GEMINI_API_KEY is not available in this server deployment. If you added it in Vercel Environment Variables, please ensure it is enabled for Production & Preview and trigger a Redeploy (or check Settings > Secrets if running in preview).",
       });
     }
 

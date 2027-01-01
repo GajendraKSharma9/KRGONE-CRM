@@ -16,9 +16,14 @@ async function startServer() {
 
   // Helper to initialize Gemini GenAI lazily
   function getGenAI() {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.VITE_GEMINI_API_KEY ||
+      ""
+    ).trim();
     if (!apiKey) {
-      throw new Error("GEMINI_API_KEY environment variable is required.");
+      throw new Error("GEMINI_API_KEY environment variable is required on the server.");
     }
     return new GoogleGenAI({
       apiKey,
