@@ -138,12 +138,15 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
   const isCustomWaActive = Boolean(activeDraft?.useCustomWhatsapp && activeDraft.whatsappDraft?.trim());
   const isCustomEmailActive = Boolean(activeDraft?.useCustomEmail && activeDraft.emailBodyDraft?.trim());
 
-  // Sender information from logged-in user or KRGONE defaults
+  // Sender information from saved email configuration or logged-in user defaults
   const senderInfo: EmailSenderInfo = {
     name: smtpConfig?.fromName || currentUser?.name || DEFAULT_SENDER.name,
-    email: smtpConfig?.fromEmail || currentUser?.email || DEFAULT_SENDER.email,
+    email: smtpConfig?.replyTo || smtpConfig?.fromEmail || currentUser?.email || DEFAULT_SENDER.email,
     phone: smtpConfig?.phone || (currentUser as any)?.phone || DEFAULT_SENDER.phone
   };
+  const configuredFromAddress = smtpConfig?.fromEmail || senderInfo.email || DEFAULT_SENDER.email!;
+  const configuredReplyTo = smtpConfig?.replyTo || configuredFromAddress;
+  const isApiRelayMode = (smtpConfig?.deliveryMode || 'api') === 'api';
 
   const templateVars: OutreachTemplateVars = {
     contactPerson: effectiveContactPerson,
@@ -352,16 +355,17 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
   };
 
   /**
-   * Direct 1-Click Send via Hostinger SMTP Backend
+   * Direct 1-Click Send via Cloud Email API Relay (Protected Subdomain + Hostinger Reply-To) or Hostinger SMTP
    */
   const handleDirectSmtpSend = async () => {
     if (!effectiveEmail) return;
 
-    // Check if password exists
     const currentConfig = emailService.getSmtpConfig(currentUser?.uid);
-    if (!currentConfig.pass || !currentConfig.pass.trim()) {
+    const activeMode = currentConfig.deliveryMode || 'api';
+
+    if (activeMode === 'smtp' && (!currentConfig.pass || !currentConfig.pass.trim())) {
       setIsSmtpConfigOpen(true);
-      setEmailError('Please enter and save your Hostinger mailbox password below to enable 1-click sending.');
+      setEmailError('Please enter and save your Hostinger mailbox password below, or switch to Cloud Email API Relay mode.');
       return;
     }
 
@@ -379,7 +383,7 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
       : buildEmailHtml(fallbackType, effectiveContactPerson, effectiveCompanyName, senderInfo);
 
     try {
-      await emailService.sendEmail({
+      const sendRes = await emailService.sendEmail({
         to: effectiveEmail,
         subject,
         text: body,
@@ -396,17 +400,24 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
         ? 'Cold Introduction Email'
         : 'Follow-up Email';
 
+      const methodTag = activeMode === 'api' ? 'Cloud Email API' : 'Hostinger SMTP';
+      const replyDestination = sendRes.replyTo || currentConfig.replyTo || currentConfig.fromEmail;
+
       await recordPipelineAction({
         channel: 'Email',
         templateType: selectedEmailTemplate,
-        notes: `Sent ${label} (Hostinger SMTP) from ${currentConfig.fromName} <${currentConfig.fromEmail}> to ${greetingLabel} <${effectiveEmail}>.\nSubject: "${subject}"`,
+        notes: `Sent ${label} (${methodTag}) from ${currentConfig.fromName} <${currentConfig.fromEmail}> (Reply-To: ${replyDestination}) to ${greetingLabel} <${effectiveEmail}>.\nSubject: "${subject}"`,
         nextActionTitle: 'Email Follow-up Message'
       });
 
-      setToastMessage(`Email delivered to ${effectiveEmail} via Hostinger SMTP!`);
+      setToastMessage(
+        sendRes.demoSimulated
+          ? `Demo email logged for ${effectiveEmail}!`
+          : `Email delivered to ${effectiveEmail}! Replies go to ${replyDestination}.`
+      );
     } catch (err: any) {
-      console.error('Direct SMTP send failed:', err);
-      setEmailError(err.message || 'Failed to dispatch email via Hostinger SMTP. Please check password.');
+      console.error('Direct email send failed:', err);
+      setEmailError(err.message || 'Failed to dispatch email. Please verify your Email Settings.');
     } finally {
       setIsSendingEmail(false);
     }
@@ -1197,9 +1208,13 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-900 text-sm flex items-center space-x-2">
-                    <span>KRGONE Automated Hostinger Email</span>
-                    <span className="text-[10px] bg-purple-100 text-purple-800 font-bold px-2 py-0.5 rounded-full border border-purple-200">
-                      1-Click SMTP
+                    <span>{isApiRelayMode ? 'KRGONE Automated Email Relay' : 'KRGONE Automated Hostinger Email'}</span>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      isApiRelayMode
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        : 'bg-purple-100 text-purple-800 border-purple-200'
+                    }`}>
+                      {isApiRelayMode ? 'Inbox Protected' : '1-Click SMTP'}
                     </span>
                   </h3>
                   <p className="text-[11px] text-slate-500">
@@ -1254,21 +1269,26 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
               )}
 
               {/* Sender Identity Banner */}
-              <div className="p-2.5 bg-purple-50/60 border border-purple-200 rounded-xl flex items-center justify-between text-[11px] text-purple-900">
-                <div className="flex items-center space-x-2">
+              <div className="p-2.5 bg-purple-50/60 border border-purple-200 rounded-xl flex items-center justify-between text-[11px] text-purple-900 gap-2">
+                <div className="flex items-center space-x-2 min-w-0">
                   <Shield className="w-4 h-4 text-purple-600 shrink-0" />
-                  <div>
-                    <span>Sending as: </span>
+                  <div className="truncate">
+                    <span>From: </span>
                     <strong className="text-purple-950 font-bold">{senderInfo.name}</strong>
-                    <span className="font-mono text-purple-700"> &lt;{senderInfo.email}&gt;</span>
+                    <span className="font-mono text-purple-700"> &lt;{configuredFromAddress}&gt;</span>
+                    {configuredReplyTo && (
+                      <span className="text-slate-600 ml-1.5">
+                        • Replies → <strong className="font-mono text-emerald-800">{configuredReplyTo}</strong>
+                      </span>
+                    )}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsSmtpConfigOpen(!isSmtpConfigOpen)}
-                  className="text-[10px] font-bold text-purple-700 hover:underline"
+                  className="text-[10px] font-bold text-purple-700 hover:underline shrink-0"
                 >
-                  {isSmtpConfigOpen ? 'Hide Settings' : 'Edit Credentials'}
+                  {isSmtpConfigOpen ? 'Hide Settings' : 'Email Settings'}
                 </button>
               </div>
 
@@ -1379,7 +1399,7 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                   <span>Pipeline Automation (+5 Days)</span>
                 </div>
                 <p className="text-[10px] text-blue-800">
-                  Sending will dispatch via Hostinger SMTP, advance this lead to <strong>CONTACTED</strong>, and schedule follow-up for <strong>{calculateNextFollowUpDate(5)}</strong>.
+                  Sending dispatches via {isApiRelayMode ? 'Cloud Email Relay (replies to Hostinger)' : 'Hostinger SMTP'}, advances this lead to <strong>CONTACTED</strong>, and schedules follow-up for <strong>{calculateNextFollowUpDate(5)}</strong>.
                 </p>
               </div>
             </div>
@@ -1430,12 +1450,12 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                   {isSendingEmail ? (
                     <>
                       <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Sending via Hostinger...</span>
+                      <span>Sending Email...</span>
                     </>
                   ) : (
                     <>
                       <Send className="w-3.5 h-3.5" />
-                      <span>1-Click Send via Hostinger SMTP</span>
+                      <span>{isApiRelayMode ? '1-Click Send (Inbox Protected)' : '1-Click Send via Hostinger SMTP'}</span>
                     </>
                   )}
                 </button>

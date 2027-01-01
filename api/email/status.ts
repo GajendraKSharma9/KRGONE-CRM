@@ -1,0 +1,151 @@
+import crypto from "crypto";
+
+const FIREBASE_PROJECT_ID = (
+  process.env.VITE_FIREBASE_PROJECT_ID || "krgone-sales-navigator-9b686"
+).trim();
+
+let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+function applySafeCors(req: any, res: any, methods: string) {
+  const origin = String(req.headers?.origin || "");
+  const reqHost = String(req.headers?.["x-forwarded-host"] || req.headers?.host || "");
+  const allowedHosts = [reqHost];
+  if (process.env.APP_URL) {
+    try {
+      allowedHosts.push(new URL(process.env.APP_URL).host);
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+
+  if (origin) {
+    try {
+      const parsed = new URL(origin);
+      if (
+        allowedHosts.includes(parsed.host) ||
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1"
+      ) {
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Vary", "Origin");
+      }
+    } catch {
+      // ignore invalid origin
+    }
+  }
+
+  res.setHeader("Access-Control-Allow-Methods", methods);
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+}
+
+function sanitizeHeaderValue(val: unknown, maxLen = 200): string {
+  return String(val ?? "")
+    .replace(/[\r\n]+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+async function fetchGoogleAuthCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedGoogleCerts && now < cachedGoogleCerts.expiresAt) {
+    return cachedGoogleCerts.certs;
+  }
+  const resp = await fetch(
+    "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com"
+  );
+  if (!resp.ok) {
+    throw new Error("Unable to verify authentication session.");
+  }
+  const certs = (await resp.json()) as Record<string, string>;
+  const cc = resp.headers.get("cache-control") || "";
+  const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+  const ttlMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600 * 1000;
+  cachedGoogleCerts = { certs, expiresAt: now + Math.min(ttlMs, 3600 * 1000) };
+  return certs;
+}
+
+async function verifyFirebaseAuth(req: any): Promise<{ uid: string; email?: string }> {
+  const rawAuth = req.headers?.authorization || req.headers?.Authorization;
+  if (typeof rawAuth !== "string" || !rawAuth.startsWith("Bearer ")) {
+    throw new Error("Authentication required. Please sign in to check email configuration.");
+  }
+  const token = rawAuth.slice(7).trim();
+  const parts = token.split(".");
+  if (parts.length !== 3) {
+    throw new Error("Invalid authentication token.");
+  }
+
+  let header: { alg?: string; kid?: string };
+  let payload: { aud?: string; iss?: string; sub?: string; exp?: number; iat?: number; email?: string };
+  try {
+    header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  } catch {
+    throw new Error("Malformed authentication token.");
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    header.alg !== "RS256" ||
+    !header.kid ||
+    payload.aud !== FIREBASE_PROJECT_ID ||
+    payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+    typeof payload.sub !== "string" ||
+    !payload.sub ||
+    typeof payload.exp !== "number" ||
+    payload.exp <= nowSec ||
+    typeof payload.iat !== "number" ||
+    payload.iat > nowSec + 300
+  ) {
+    throw new Error("Authentication session expired or invalid.");
+  }
+
+  let certs = await fetchGoogleAuthCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await fetchGoogleAuthCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error("Authentication certificate mismatch.");
+  }
+
+  const verifier = crypto.createVerify("RSA-SHA256");
+  verifier.update(`${parts[0]}.${parts[1]}`);
+  if (!verifier.verify(certPem, Buffer.from(parts[2], "base64url"))) {
+    throw new Error("Authentication signature verification failed.");
+  }
+
+  return { uid: payload.sub, email: payload.email };
+}
+
+export default async function handler(req: any, res: any) {
+  applySafeCors(req, res, "GET, OPTIONS");
+
+  if (req.method === "OPTIONS") {
+    return res.status(200).end();
+  }
+
+  if (req.method !== "GET") {
+    return res.status(405).json({ error: "Method Not Allowed. Expected GET request." });
+  }
+
+  try {
+    await verifyFirebaseAuth(req);
+  } catch (authErr: any) {
+    return res.status(401).json({ success: false, error: authErr.message || "Unauthorized" });
+  }
+
+  const apiKey = (process.env.RESEND_API_KEY || "").trim();
+  const smtpUser = (process.env.SMTP_USER || "").trim();
+  const smtpPass = (process.env.SMTP_PASS || "").trim();
+
+  return res.status(200).json({
+    success: true,
+    apiConfigured: Boolean(apiKey),
+    smtpEnvConfigured: Boolean(smtpUser && smtpPass),
+    defaultFromEmail: sanitizeHeaderValue(process.env.EMAIL_FROM_ADDRESS || "", 200),
+    defaultFromName: sanitizeHeaderValue(process.env.EMAIL_FROM_NAME || "", 120),
+    defaultReplyTo: sanitizeHeaderValue(process.env.EMAIL_REPLY_TO || "", 200),
+  });
+}

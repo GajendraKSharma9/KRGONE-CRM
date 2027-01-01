@@ -563,7 +563,7 @@ export const Settings: React.FC<SettingsProps> = ({ user }) => {
       <HostingerSmtpSettings
         currentUser={user}
         onSaved={() => {
-          setSuccessMsg('Hostinger Email configuration saved successfully!');
+          setSuccessMsg('Email delivery & Hostinger Reply-To settings saved successfully!');
           setTimeout(() => setSuccessMsg(''), 4000);
         }}
       />

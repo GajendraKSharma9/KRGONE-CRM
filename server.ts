@@ -3,6 +3,7 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import nodemailer from "nodemailer";
+import crypto from "crypto";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -41,10 +42,199 @@ async function startServer() {
     res.json({ status: "ok" });
   });
 
-  // SMTP Test Connection Endpoint
+  const FIREBASE_PROJECT_ID = (
+    process.env.VITE_FIREBASE_PROJECT_ID || "krgone-sales-navigator-9b686"
+  ).trim();
+  const EMAIL_REGEX = /^[^\s@<>()[\]\\,;:\s]+@[^\s@<>()[\]\\,;:\s]+\.[^\s@<>()[\]\\,;:\s]{2,}$/;
+  let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+  function sanitizeHeaderValue(val: unknown, maxLen = 200): string {
+    return String(val ?? "")
+      .replace(/[\r\n]+/g, " ")
+      .trim()
+      .slice(0, maxLen);
+  }
+
+  async function fetchGoogleAuthCerts(forceRefresh = false): Promise<Record<string, string>> {
+    const now = Date.now();
+    if (!forceRefresh && cachedGoogleCerts && now < cachedGoogleCerts.expiresAt) {
+      return cachedGoogleCerts.certs;
+    }
+    const resp = await fetch(
+      "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com"
+    );
+    if (!resp.ok) {
+      throw new Error("Unable to verify authentication session.");
+    }
+    const certs = (await resp.json()) as Record<string, string>;
+    const cc = resp.headers.get("cache-control") || "";
+    const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+    const ttlMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600 * 1000;
+    cachedGoogleCerts = { certs, expiresAt: now + Math.min(ttlMs, 3600 * 1000) };
+    return certs;
+  }
+
+  async function verifyFirebaseAuthRequest(req: express.Request): Promise<{ uid: string; email?: string }> {
+    const rawAuth = req.headers.authorization;
+    if (!rawAuth || !rawAuth.startsWith("Bearer ")) {
+      throw new Error("Authentication required. Please sign in to use email delivery.");
+    }
+    const token = rawAuth.slice(7).trim();
+    const parts = token.split(".");
+    if (parts.length !== 3) {
+      throw new Error("Invalid authentication token.");
+    }
+
+    let header: { alg?: string; kid?: string };
+    let payload: { aud?: string; iss?: string; sub?: string; exp?: number; iat?: number; email?: string };
+    try {
+      header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+      payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    } catch {
+      throw new Error("Malformed authentication token.");
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      header.alg !== "RS256" ||
+      !header.kid ||
+      payload.aud !== FIREBASE_PROJECT_ID ||
+      payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+      typeof payload.sub !== "string" ||
+      !payload.sub ||
+      typeof payload.exp !== "number" ||
+      payload.exp <= nowSec ||
+      typeof payload.iat !== "number" ||
+      payload.iat > nowSec + 300
+    ) {
+      throw new Error("Authentication session expired or invalid. Please sign in again.");
+    }
+
+    let certs = await fetchGoogleAuthCerts(false);
+    let certPem = certs[header.kid];
+    if (!certPem) {
+      certs = await fetchGoogleAuthCerts(true);
+      certPem = certs[header.kid];
+    }
+    if (!certPem) {
+      throw new Error("Authentication certificate mismatch. Please sign in again.");
+    }
+
+    const verifier = crypto.createVerify("RSA-SHA256");
+    verifier.update(`${parts[0]}.${parts[1]}`);
+    const isValidSig = verifier.verify(certPem, Buffer.from(parts[2], "base64url"));
+    if (!isValidSig) {
+      throw new Error("Authentication signature verification failed.");
+    }
+
+    return { uid: payload.sub, email: payload.email };
+  }
+
+  // Server Email Delivery Status Check (never exposes private keys)
+  app.get("/api/email/status", async (req, res) => {
+    try {
+      await verifyFirebaseAuthRequest(req);
+    } catch (authErr: any) {
+      return res.status(401).json({ success: false, error: authErr.message || "Unauthorized" });
+    }
+
+    const apiKey = (process.env.RESEND_API_KEY || "").trim();
+    const smtpUser = (process.env.SMTP_USER || "").trim();
+    const smtpPass = (process.env.SMTP_PASS || "").trim();
+
+    return res.json({
+      success: true,
+      apiConfigured: Boolean(apiKey),
+      smtpEnvConfigured: Boolean(smtpUser && smtpPass),
+      defaultFromEmail: sanitizeHeaderValue(process.env.EMAIL_FROM_ADDRESS || "", 200),
+      defaultFromName: sanitizeHeaderValue(process.env.EMAIL_FROM_NAME || "", 120),
+      defaultReplyTo: sanitizeHeaderValue(process.env.EMAIL_REPLY_TO || "", 200),
+    });
+  });
+
+  // Email Delivery Verification Endpoint (Cloud Email Relay API or Hostinger SMTP)
   app.post("/api/email/test", async (req, res) => {
     try {
-      const { host = "smtp.hostinger.com", port = 465, secure, user, pass } = req.body;
+      await verifyFirebaseAuthRequest(req);
+    } catch (authErr: any) {
+      return res.status(401).json({ success: false, error: authErr.message || "Unauthorized" });
+    }
+
+    try {
+      const body = req.body || {};
+      const deliveryMode = body.deliveryMode === "smtp" ? "smtp" : "api";
+
+      if (deliveryMode === "api") {
+        const apiKey = (process.env.RESEND_API_KEY || "").trim();
+        if (!apiKey) {
+          return res.status(400).json({
+            success: false,
+            error:
+              "Cloud Email API key is not configured on the server yet. Add the email relay API key in your environment secrets or switch to Hostinger Direct SMTP mode.",
+          });
+        }
+
+        const fromEmail = sanitizeHeaderValue(
+          body.fromEmail || process.env.EMAIL_FROM_ADDRESS || "",
+          200
+        ).toLowerCase();
+        const replyTo = sanitizeHeaderValue(
+          body.replyTo || process.env.EMAIL_REPLY_TO || fromEmail,
+          200
+        ).toLowerCase();
+
+        const domainResp = await fetch("https://api.resend.com/domains", {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+        });
+
+        const domainPayload: any = await domainResp.json().catch(() => ({}));
+        if (!domainResp.ok) {
+          return res.status(400).json({
+            success: false,
+            error: "Cloud Email API credentials could not be verified. Please double-check the server API key.",
+          });
+        }
+
+        const domains: Array<{ name: string; status: string }> = Array.isArray(domainPayload?.data)
+          ? domainPayload.data
+          : [];
+        const fromDomain = fromEmail.includes("@") ? fromEmail.split("@")[1] : "";
+        const matchedDomain = fromDomain
+          ? domains.find((d) => d.name?.toLowerCase() === fromDomain)
+          : undefined;
+
+        if (matchedDomain && matchedDomain.status === "verified") {
+          return res.json({
+            success: true,
+            message: `Cloud Email API ready! Sending domain (${fromDomain}) is verified with SPF/DKIM, and replies will land in ${replyTo || "your Hostinger inbox"}.`,
+          });
+        }
+
+        if (matchedDomain && matchedDomain.status !== "verified") {
+          return res.json({
+            success: true,
+            message: `API key verified, but domain "${fromDomain}" is currently "${matchedDomain.status}". Complete DNS verification before sending bulk outreach.`,
+          });
+        }
+
+        const verifiedList = domains
+          .filter((d) => d.status === "verified")
+          .map((d) => d.name)
+          .join(", ");
+
+        return res.json({
+          success: true,
+          message: fromDomain
+            ? `API key connected. Sending domain "${fromDomain}" is not listed as verified yet.${verifiedList ? ` Verified domains: ${verifiedList}.` : ""}`
+            : "Cloud Email API key connected and active.",
+        });
+      }
+
+      const { host = "smtp.hostinger.com", port = 465, secure, user, pass } = body;
 
       if (!user || !pass) {
         return res.status(400).json({
@@ -56,12 +246,12 @@ async function startServer() {
       const isSecure = secure !== undefined ? secure : Number(port) === 465;
 
       const transporter = nodemailer.createTransport({
-        host,
+        host: sanitizeHeaderValue(host, 120),
         port: Number(port),
         secure: isSecure,
         auth: {
-          user: user.trim(),
-          pass: pass.trim(),
+          user: sanitizeHeaderValue(user, 200),
+          pass: String(pass).trim(),
         },
         connectionTimeout: 10000,
       });
@@ -70,47 +260,162 @@ async function startServer() {
 
       return res.json({
         success: true,
-        message: `Successfully connected and authenticated with Hostinger SMTP (${user}).`,
+        message: `Successfully connected and authenticated with Hostinger SMTP (${sanitizeHeaderValue(user, 200)}).`,
       });
     } catch (err: any) {
-      console.error("Hostinger SMTP verify failed:", err);
+      console.error("Email verification failed:", err);
       return res.status(400).json({
         success: false,
-        error: err.message || "Failed to authenticate with Hostinger SMTP server. Please verify your credentials.",
+        error: err.message || "Failed to verify email delivery configuration.",
       });
     }
   });
 
-  // 1-Click Automated Email Dispatch via Hostinger SMTP with High-Deliverability Headers
+  // 1-Click Automated Email Dispatch via Cloud Email API Relay (Protected Subdomain + Hostinger Reply-To) or Hostinger SMTP
   app.post("/api/email/send", async (req, res) => {
+    try {
+      await verifyFirebaseAuthRequest(req);
+    } catch (authErr: any) {
+      return res.status(401).json({ success: false, error: authErr.message || "Unauthorized" });
+    }
+
     try {
       const {
         to,
         subject,
         text,
         html,
+        deliveryMode,
+        emailConfig,
         smtpConfig,
-      } = req.body;
+      } = req.body || {};
 
-      if (!to || !subject || !text) {
+      const cfg = emailConfig || smtpConfig || {};
+      const cleanTo = sanitizeHeaderValue(to, 200).toLowerCase();
+      const cleanSubject = sanitizeHeaderValue(subject, 300);
+      const cleanText = String(text ?? "").trim().slice(0, 50000);
+      const cleanHtml = typeof html === "string" ? html.trim().slice(0, 100000) : "";
+
+      if (!cleanTo || !EMAIL_REGEX.test(cleanTo)) {
         return res.status(400).json({
           success: false,
-          error: "Recipient email (to), subject line, and email body are required.",
+          error: "A valid recipient email address is required.",
         });
       }
 
-      const host = smtpConfig?.host || process.env.SMTP_HOST || "smtp.hostinger.com";
-      const port = Number(smtpConfig?.port || process.env.SMTP_PORT || 465);
-      const user = (smtpConfig?.user || process.env.SMTP_USER || "").trim();
-      const pass = (smtpConfig?.pass || process.env.SMTP_PASS || "").trim();
-      const fromName = (smtpConfig?.fromName || "Gajendra Sharma").trim();
-      const fromEmail = (smtpConfig?.fromEmail || "gajendra.sharma@krgone.com").trim();
-      const replyTo = (smtpConfig?.replyTo || fromEmail).trim();
+      if (!cleanSubject || !cleanText) {
+        return res.status(400).json({
+          success: false,
+          error: "Subject line and email body are required.",
+        });
+      }
+
+      const apiKey = (process.env.RESEND_API_KEY || "").trim();
+      const requestedMode = deliveryMode || cfg.deliveryMode;
+      const useApiRelay =
+        requestedMode === "api" || (!requestedMode && Boolean(apiKey));
+
+      const fromName = sanitizeHeaderValue(
+        cfg.fromName || process.env.EMAIL_FROM_NAME || "KRGONE Consulting",
+        120
+      ).replace(/"/g, "");
+      const fromEmail = sanitizeHeaderValue(
+        cfg.fromEmail || process.env.EMAIL_FROM_ADDRESS || "consulting@info.krgone.com",
+        200
+      ).toLowerCase();
+      const replyTo = sanitizeHeaderValue(
+        cfg.replyTo || process.env.EMAIL_REPLY_TO || "info@krgone.com",
+        200
+      ).toLowerCase();
+
+      if (!EMAIL_REGEX.test(fromEmail)) {
+        return res.status(400).json({
+          success: false,
+          error: "Sender email address format is invalid.",
+        });
+      }
+      if (!EMAIL_REGEX.test(replyTo)) {
+        return res.status(400).json({
+          success: false,
+          error: "Hostinger Reply-To email address format is invalid.",
+        });
+      }
+
+      const senderHeader = `"${fromName}" <${fromEmail}>`;
+      const domainPart = fromEmail.includes("@") ? fromEmail.split("@")[1] : "krgone.com";
+      const customMessageId = `<${Date.now()}.${Math.random().toString(36).substring(2, 9)}@${domainPart}>`;
+
+      if (useApiRelay) {
+        if (!apiKey) {
+          return res.status(400).json({
+            success: false,
+            error:
+              "Cloud Email API key is not configured on the server yet. Add the email relay API key in your environment secrets or switch to Hostinger Direct SMTP mode.",
+          });
+        }
+
+        const relayPayload: Record<string, any> = {
+          from: senderHeader,
+          to: [cleanTo],
+          reply_to: replyTo,
+          subject: cleanSubject,
+          text: cleanText,
+          headers: {
+            "X-Entity-Ref-ID": customMessageId,
+          },
+        };
+        if (cleanHtml) {
+          relayPayload.html = cleanHtml;
+        }
+
+        const relayResp = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(relayPayload),
+        });
+
+        const relayData: any = await relayResp.json().catch(() => ({}));
+        if (!relayResp.ok) {
+          const rawMsg = String(relayData?.message || relayData?.error || "");
+          let safeErr = "Failed to send email through Cloud Email API.";
+          if (/domain.*not verified/i.test(rawMsg)) {
+            safeErr = `Sending domain (${domainPart}) is not verified yet in your Cloud Email DNS settings.`;
+          } else if (/api key|unauthorized|invalid.*key/i.test(rawMsg) || relayResp.status === 401 || relayResp.status === 403) {
+            safeErr = "Server email relay authorization failed. Please verify the API key configuration.";
+          } else if (/rate|limit|too many/i.test(rawMsg) || relayResp.status === 429) {
+            safeErr = "Email sending rate limit reached briefly. Please retry in a few seconds.";
+          } else if (rawMsg) {
+            safeErr = rawMsg.replace(/resend/gi, "Email Relay");
+          }
+          return res.status(relayResp.status >= 400 && relayResp.status < 500 ? 400 : 502).json({
+            success: false,
+            error: safeErr,
+          });
+        }
+
+        return res.json({
+          success: true,
+          messageId: relayData.id || customMessageId,
+          sentFrom: senderHeader,
+          sentTo: cleanTo,
+          replyTo,
+          provider: "cloud-relay",
+        });
+      }
+
+      // Hostinger Direct SMTP Fallback
+      const host = sanitizeHeaderValue(cfg.host || process.env.SMTP_HOST || "smtp.hostinger.com", 120);
+      const port = Number(cfg.port || process.env.SMTP_PORT || 465);
+      const user = sanitizeHeaderValue(cfg.user || process.env.SMTP_USER || "", 200);
+      const pass = String(cfg.pass || process.env.SMTP_PASS || "").trim();
 
       if (!user || !pass) {
         return res.status(400).json({
           success: false,
-          error: "Hostinger SMTP mailbox credentials not configured. Please enter your mailbox password in Email Settings.",
+          error: "Hostinger SMTP mailbox credentials not configured. Enter your mailbox password or switch to Protected Cloud Email API mode.",
         });
       }
 
@@ -125,29 +430,18 @@ async function startServer() {
         connectionTimeout: 15000,
       });
 
-      // Formulate pure 1-to-1 authentic executive email
-      const senderHeader = `"${fromName}" <${fromEmail}>`;
-
-      // Clean RFC message-id
-      const domainPart = fromEmail.includes("@") ? fromEmail.split("@")[1] : "krgone.com";
-      const customMessageId = `<${Date.now()}.${Math.random().toString(36).substring(2, 9)}@${domainPart}>`;
-
-      // Note: We intentionally DO NOT send List-Unsubscribe or bulk headers, 
-      // because Gmail routes any email with List-Unsubscribe directly into the 'Promotions' tab.
-      // A genuine 1-to-1 B2B email from Gajendra Sharma uses pure personal headers.
       const mailOptions: nodemailer.SendMailOptions = {
         from: senderHeader,
-        to: to.trim(),
+        to: cleanTo,
         replyTo,
-        subject: subject.trim(),
-        text: text.trim(),
+        subject: cleanSubject,
+        text: cleanText,
         messageId: customMessageId,
         date: new Date(),
       };
 
-      // Only attach HTML if explicitly provided and not empty, keeping it clean
-      if (html && html.trim()) {
-        mailOptions.html = html.trim();
+      if (cleanHtml) {
+        mailOptions.html = cleanHtml;
       }
 
       const info = await transporter.sendMail(mailOptions);
@@ -156,13 +450,15 @@ async function startServer() {
         success: true,
         messageId: info.messageId || customMessageId,
         sentFrom: senderHeader,
-        sentTo: to,
+        sentTo: cleanTo,
+        replyTo,
+        provider: "smtp",
       });
     } catch (err: any) {
-      console.error("Hostinger SMTP send failed:", err);
+      console.error("Email send failed:", err);
       return res.status(500).json({
         success: false,
-        error: err.message || "Failed to send email through Hostinger SMTP.",
+        error: err.message || "Failed to send email.",
       });
     }
   });

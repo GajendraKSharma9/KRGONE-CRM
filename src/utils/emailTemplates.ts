@@ -29,8 +29,8 @@ export interface EmailTemplateConfig {
 }
 
 export const DEFAULT_SENDER: EmailSenderInfo = {
-  name: 'Gajendra Sharma',
-  email: 'gajendra.sharma@krgone.com',
+  name: 'KRGONE Consulting',
+  email: 'info@krgone.com',
   phone: '+91 7300300330'
 };
 
@@ -43,7 +43,7 @@ export const EMAIL_TEMPLATES: Record<'cold' | 'followup', EmailTemplateConfig> =
     defaultSubject: 'Exploring Business Growth Opportunities for {CompanyName}',
     template: `Dear {ContactName} Ji,
 
-I’m {SenderName} from KRGONE. I came across {CompanyName} and wanted to introduce KRGONE and explore whether we could be of value to your business.
+Greetings from {SenderName}. We came across {CompanyName} and wanted to introduce KRGONE and explore whether we could be of value to your business.
 
 KRGONE helps businesses improve growth, sales, processes and technology through:
 
@@ -285,7 +285,7 @@ export function buildEmailHtml(
   <div style="max-width: 600px; padding: 12px 0;">
     <p style="margin: 0 0 14px 0;">Dear ${greeting},</p>
     
-    <p style="margin: 0 0 14px 0;">I’m <strong>${senderName}</strong> from <strong>KRGONE</strong>. I came across <strong>${company}</strong> and wanted to introduce KRGONE and explore whether we could be of value to your business.</p>
+    <p style="margin: 0 0 14px 0;">Greetings from <strong>${senderName}</strong>. We came across <strong>${company}</strong> and wanted to introduce <strong>KRGONE</strong> and explore whether we could be of value to your business.</p>
     
     <p style="margin: 0 0 10px 0;">KRGONE helps businesses improve growth, sales, processes and technology through:</p>
     
