@@ -20,6 +20,7 @@ import { businessService } from '../services/businessService';
 import { categoryService, buildMergedCategories } from '../services/categoryService';
 import { SmartCaptureModal } from '../components/SmartCaptureModal';
 import { ExtractedLeadRecord } from '../services/aiExtractService';
+import { normalizeEmail, normalizeWebsite, formatUserFriendlyError } from '../utils/contactFormat';
 
 interface BulkImportProps {
   user: UserProfile;
@@ -151,27 +152,75 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
     const dataRows = rows.slice(1).filter(r => r && r.length > 0 && r.some((cell: any) => cell !== null && cell !== undefined && String(cell).trim() !== ''));
     setRawRows(dataRows);
 
-    // Auto-map columns based on header strings
+    // Auto-map columns based on exact header priority before substring fallback
     const autoMap = {
-      companyName: findBestHeader(detectedHeaders, ['company', 'organization', 'business', 'company name', 'name']),
-      contactPerson: findBestHeader(detectedHeaders, ['contact', 'person', 'contact person', 'name', 'contact name']),
-      mobile: findBestHeader(detectedHeaders, ['mobile', 'phone', 'mobile number', 'phone number', 'contact number', 'cell']),
-      email: findBestHeader(detectedHeaders, ['email', 'email address', 'mail']),
-      website: findBestHeader(detectedHeaders, ['website', 'web', 'url', 'site', 'web address', 'homepage']),
-      industry: findBestHeader(detectedHeaders, ['category', 'industry', 'sector', 'domain']),
-      subCategory: findBestHeader(detectedHeaders, ['sub category', 'subcategory', 'sub-category', 'segment', 'type', 'specialization']),
-      status: findBestHeader(detectedHeaders, ['status', 'stage', 'lead status'])
+      companyName: findBestHeader(
+        detectedHeaders,
+        ['company name', 'business name', 'organization name', 'company', 'organization', 'business', 'firm'],
+        ['email', 'mail', 'website', 'web', 'url', 'site', 'phone', 'mobile', 'contact', 'person']
+      ),
+      contactPerson: findBestHeader(
+        detectedHeaders,
+        ['contact person', 'contact name', 'person name', 'owner name', 'proprietor', 'contact', 'person'],
+        ['email', 'mail', 'website', 'web', 'url', 'phone', 'mobile', 'number', 'company']
+      ),
+      mobile: findBestHeader(
+        detectedHeaders,
+        ['mobile number', 'phone number', 'contact number', 'mobile', 'phone', 'whatsapp', 'cell', 'tel'],
+        ['email', 'mail', 'website', 'url']
+      ),
+      email: findBestHeader(
+        detectedHeaders,
+        ['email id', 'email address', 'e-mail id', 'e-mail', 'mail id', 'official email', 'work email', 'email', 'mail']
+      ),
+      website: findBestHeader(
+        detectedHeaders,
+        ['website url', 'web url', 'web address', 'company website', 'website', 'url', 'homepage', 'site', 'web', 'domain']
+      ),
+      industry: findBestHeader(
+        detectedHeaders,
+        ['category', 'industry', 'sector', 'business category', 'vertical']
+      ),
+      subCategory: findBestHeader(
+        detectedHeaders,
+        ['sub category', 'subcategory', 'sub-category', 'segment', 'specialization']
+      ),
+      status: findBestHeader(detectedHeaders, ['lead status', 'status', 'stage'])
     };
 
     setColumnMapping(autoMap);
     setStep('mapping');
   };
 
-  const findBestHeader = (headersList: string[], keywords: string[]) => {
+  const normalizeHeader = (s: string) =>
+    s.toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const findBestHeader = (
+    headersList: string[],
+    keywords: string[],
+    excludeKeywords: string[] = []
+  ) => {
+    const cleanHeaders = headersList
+      .filter(Boolean)
+      .map((raw) => ({ raw, norm: normalizeHeader(raw) }));
+
+    // Pass 1: exact normalized match across all keyword candidates
     for (const kw of keywords) {
-      const match = headersList.find(h => h.toLowerCase() === kw.toLowerCase() || h.toLowerCase().includes(kw.toLowerCase()));
-      if (match) return match;
+      const nkw = normalizeHeader(kw);
+      const exact = cleanHeaders.find((h) => h.norm === nkw);
+      if (exact) return exact.raw;
     }
+
+    // Pass 2: substring match, ignoring headers containing excluded tokens (e.g. "Company Email" for Company Name)
+    for (const kw of keywords) {
+      const nkw = normalizeHeader(kw);
+      const partial = cleanHeaders.find((h) => {
+        if (!h.norm.includes(nkw)) return false;
+        return !excludeKeywords.some((ex) => h.norm.includes(ex));
+      });
+      if (partial) return partial.raw;
+    }
+
     return '';
   };
 
@@ -224,8 +273,8 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       const rawCompany = companyIdx >= 0 ? String(row[companyIdx] || '').trim() : '';
       const rawContact = contactIdx >= 0 ? String(row[contactIdx] || '').trim() : '';
       const rawMobile = mobileIdx >= 0 ? String(row[mobileIdx] || '').trim() : '';
-      const rawEmail = emailIdx >= 0 ? String(row[emailIdx] || '').trim() : '';
-      const rawWebsite = websiteIdx >= 0 ? String(row[websiteIdx] || '').trim() : '';
+      const rawEmail = emailIdx >= 0 ? normalizeEmail(String(row[emailIdx] || '')) : '';
+      const rawWebsite = websiteIdx >= 0 ? normalizeWebsite(String(row[websiteIdx] || '')) : '';
       const mappedIndustry = industryIdx >= 0 ? String(row[industryIdx] || '').trim() : '';
       const mappedSub = subCategoryIdx >= 0 ? String(row[subCategoryIdx] || '').trim() : '';
 
@@ -336,8 +385,8 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       const rawCompany = (rec.companyName || '').trim();
       const rawContact = (rec.contactPerson || '').trim();
       const rawMobile = (rec.mobile || '').trim();
-      const rawEmail = (rec.email || '').trim();
-      const rawWebsite = (rec.website || '').trim();
+      const rawEmail = normalizeEmail(rec.email);
+      const rawWebsite = normalizeWebsite(rec.website);
       const mappedIndustry = (rec.industry || '').trim();
       const rawIndustry =
         overrideMappedCategories && defaultCategory
@@ -443,13 +492,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
       }
     } catch (err: any) {
       console.error('Import failed:', err);
-      let errMsg = err.message || 'Unknown error';
-      try {
-        const parsed = JSON.parse(errMsg);
-        if (parsed.error) {
-          errMsg = parsed.error;
-        }
-      } catch (_) {}
+      const errMsg = formatUserFriendlyError(err, 'Unable to save imported records.');
 
       setFinalResult({
         success: false,
@@ -528,32 +571,32 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
                 <Info className="w-3.5 h-3.5 mr-1 text-emerald-600" />
                 Expected Format:
               </p>
-              <p className="text-[11px]">Columns for Company Name, Contact Person, Mobile, Email, Industry, and Status.</p>
+              <p className="text-[11px]">Columns for Company Name, Contact Person, Mobile, Email, Website, Industry, and Status.</p>
             </div>
           </div>
 
-          {/* Smart AI Photo / PDF OCR */}
+          {/* Smart Camera & PDF Scanner */}
           <div className="bg-white p-6 rounded-2xl border border-blue-200 shadow-2xs text-center flex flex-col justify-between space-y-4 relative overflow-hidden bg-gradient-to-br from-white via-blue-50/30 to-indigo-50/40">
             <div className="absolute top-0 right-0 p-3">
               <span className="bg-blue-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow-2xs">
-                AI Powered
+                Smart Scan
               </span>
             </div>
 
             <div className="space-y-3 text-left">
               <div className="flex items-center space-x-2 text-blue-800 font-bold text-sm">
                 <Camera className="w-5 h-5 text-blue-600" />
-                <span>Option 2: Smart Camera & PDF OCR</span>
+                <span>Option 2: Smart Camera & PDF Scanner</span>
               </div>
               <p className="text-xs text-slate-600">
-                Snap business cards, document photos, or upload PDF lead lists. Gemini AI automatically extracts contact details directly into Cloud Database records.
+                Snap business cards, document photos, or upload PDF lead lists. Smart Scan automatically extracts contact details directly into your workspace database.
               </p>
             </div>
 
             <div className="p-4 bg-white/80 border border-blue-100 rounded-xl text-left text-xs space-y-2 backdrop-blur-2xs">
               <div className="flex items-center space-x-2 text-slate-700 font-medium text-[11px]">
                 <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                <span>Auto-detects Company, Phone, Email & Industry</span>
+                <span>Auto-detects Company, Phone, Email, Website & Industry</span>
               </div>
               <div className="flex items-center space-x-2 text-slate-700 font-medium text-[11px]">
                 <Info className="w-3.5 h-3.5 text-blue-600" />
@@ -566,7 +609,7 @@ export const BulkImport: React.FC<BulkImportProps> = ({ user }) => {
               className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs flex items-center justify-center space-x-2 transition-transform active:scale-98"
             >
               <Camera className="w-4 h-4 text-blue-200" />
-              <span>Open Smart AI Camera / Document OCR</span>
+              <span>Open Smart Camera / Document Scanner</span>
             </button>
           </div>
         </div>

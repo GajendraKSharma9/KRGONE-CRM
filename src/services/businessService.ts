@@ -6,6 +6,7 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   query,
   where,
   limit,
@@ -13,8 +14,10 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { handleFirestoreError, OperationType } from '../firebase/firestoreErrors';
 import { Business } from '../types';
 import { DEMO_ORG_ID, DEMO_STORAGE_KEYS, isDemoSession } from './demoService';
+import { normalizeEmail, normalizeWebsite } from '../utils/contactFormat';
 
 const COLLECTION_NAME = 'businesses';
 const LOCAL_STORAGE_KEY = 'krg_businesses_store';
@@ -65,6 +68,54 @@ function sortBusinessesDesc(items: Business[]): Business[] {
   return [...items].sort(
     (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
   );
+}
+
+function buildBusinessPayload(
+  data: Partial<Business>,
+  defaultOrgId: string,
+  now: string
+): Record<string, any> {
+  const payload: Record<string, any> = {
+    organizationId: (data.organizationId || defaultOrgId || 'org_default').trim(),
+    companyName: (data.companyName || '').trim().slice(0, 300),
+    contactPerson: (data.contactPerson || '').trim().slice(0, 200),
+    mobile: (data.mobile || '').trim().slice(0, 100),
+    email: normalizeEmail(data.email),
+    industry: ((data.industry || 'General').trim() || 'General').slice(0, 120),
+    status: data.status || 'NEW',
+    createdAt: data.createdAt || now,
+    updatedAt: data.updatedAt || now
+  };
+
+  const cleanWebsite = normalizeWebsite(data.website);
+  if (cleanWebsite) payload.website = cleanWebsite;
+  if (data.subCategory && data.subCategory.trim()) payload.subCategory = data.subCategory.trim().slice(0, 120);
+  if (data.city && data.city.trim()) payload.city = data.city.trim().slice(0, 120);
+  if (data.temperature) payload.temperature = data.temperature;
+  if (data.leadTemperature) payload.leadTemperature = data.leadTemperature;
+  if (data.assignedTelecaller) payload.assignedTelecaller = data.assignedTelecaller.trim().slice(0, 200);
+  if (data.assignedTelecallerId) payload.assignedTelecallerId = data.assignedTelecallerId;
+  if (data.assignedTelecallerName) payload.assignedTelecallerName = data.assignedTelecallerName.trim().slice(0, 200);
+  if (data.assignedSalesperson) payload.assignedSalesperson = data.assignedSalesperson.trim().slice(0, 200);
+  if (data.assignedSalespersonId) payload.assignedSalespersonId = data.assignedSalespersonId;
+  if (data.assignedSalespersonName) payload.assignedSalespersonName = data.assignedSalespersonName.trim().slice(0, 200);
+  if (data.nextFollowUpDate) payload.nextFollowUpDate = data.nextFollowUpDate;
+  if (data.nextAction) payload.nextAction = data.nextAction.trim().slice(0, 500);
+  if (Array.isArray(data.tags) && data.tags.length > 0) payload.tags = data.tags.slice(0, 30);
+  if (data.dealValue !== undefined && data.dealValue !== null && !Number.isNaN(Number(data.dealValue))) {
+    payload.dealValue = Number(data.dealValue);
+  }
+  if (data.expectedClosureDate) payload.expectedClosureDate = data.expectedClosureDate;
+  if (Array.isArray(data.contactChannels) && data.contactChannels.length > 0) {
+    payload.contactChannels = data.contactChannels.slice(0, 10);
+  }
+  if (data.lastContactMode) payload.lastContactMode = data.lastContactMode;
+  if (data.lastContactedAt) payload.lastContactedAt = data.lastContactedAt;
+  if (typeof data.emailSentCount === 'number') payload.emailSentCount = data.emailSentCount;
+  if (typeof data.whatsappSentCount === 'number') payload.whatsappSentCount = data.whatsappSentCount;
+  if (typeof data.callLoggedCount === 'number') payload.callLoggedCount = data.callLoggedCount;
+
+  return payload;
 }
 
 /**
@@ -160,7 +211,6 @@ export const businessService = {
       },
       (err) => {
         console.error('Real-time business subscription error:', err);
-        // Fallback to cached org records if listener fails
         const cached = sortBusinessesDesc(
           getLocalStore().filter((b) => b.organizationId === organizationId)
         );
@@ -189,7 +239,8 @@ export const businessService = {
     try {
       const q = query(
         collection(db, COLLECTION_NAME),
-        where('organizationId', '==', organizationId)
+        where('organizationId', '==', organizationId),
+        limit(1000)
       );
       const snapshot = await getDocs(q);
       snapshot.forEach((docSnap) => {
@@ -208,7 +259,6 @@ export const businessService = {
       return mergedOrgList;
     }
 
-    // Only read local cache when Firestore is unreachable
     const localStore = getLocalStore();
     const filteredLocal = localStore.filter(
       (b) => b.organizationId === organizationId || !b.organizationId
@@ -216,7 +266,7 @@ export const businessService = {
     return sortBusinessesDesc(mergeUniqueBusinesses(filteredLocal));
   },
 
-  // Get number of offline-only local items not yet in Firestore
+  // Get number of offline-only local items not yet synced
   async getUnsyncedCount(organizationId: string): Promise<number> {
     if (isDemoSession() || organizationId === DEMO_ORG_ID) return 0;
 
@@ -226,7 +276,7 @@ export const businessService = {
     return localStore.filter((b) => isLocalOnlyId(b.id)).length;
   },
 
-  // Method to explicitly trigger syncing local offline records to Firestore using writeBatch
+  // Method to explicitly trigger syncing local offline records using writeBatch
   async syncUnsyncedToFirestore(organizationId: string): Promise<{ syncedCount: number; failedCount: number; totalCount: number }> {
     if (isDemoSession() || organizationId === DEMO_ORG_ID) {
       const demoCount = getLocalStore(DEMO_ORG_ID).length;
@@ -234,13 +284,15 @@ export const businessService = {
     }
 
     const localStore = getLocalStore();
+    const now = new Date().toISOString();
 
     let firestoreIds = new Set<string>();
     let totalFirestore = 0;
     try {
       const q = query(
         collection(db, COLLECTION_NAME),
-        where('organizationId', '==', organizationId)
+        where('organizationId', '==', organizationId),
+        limit(1000)
       );
       const snapshot = await getDocs(q);
       totalFirestore = snapshot.size;
@@ -262,6 +314,7 @@ export const businessService = {
     const chunkSize = 100;
     let syncedCount = 0;
     let failedCount = 0;
+    let lastError: unknown = null;
     const updatedLocal = [...localStore];
 
     for (let i = 0; i < unsyncedLocals.length; i += chunkSize) {
@@ -271,32 +324,9 @@ export const businessService = {
 
       chunk.forEach((item) => {
         const docRef = doc(collection(db, COLLECTION_NAME));
-        const payload: Record<string, any> = {
-          organizationId: item.organizationId || organizationId || 'org_default',
-          companyName: (item.companyName || '').trim(),
-          contactPerson: (item.contactPerson || '').trim(),
-          mobile: (item.mobile || '').trim(),
-          email: (item.email || '').trim(),
-          industry: (item.industry || 'General').trim(),
-          status: item.status || 'NEW',
-          createdAt: item.createdAt || new Date().toISOString(),
-          updatedAt: item.updatedAt || new Date().toISOString()
-        };
-        if (item.website) payload.website = item.website.trim();
-        if (item.subCategory) payload.subCategory = item.subCategory.trim();
-        if (item.city) payload.city = item.city.trim();
-        if (item.leadTemperature) payload.leadTemperature = item.leadTemperature;
-        if (item.assignedTelecallerId) payload.assignedTelecallerId = item.assignedTelecallerId;
-        if (item.assignedTelecallerName) payload.assignedTelecallerName = item.assignedTelecallerName;
-        if (item.assignedSalespersonId) payload.assignedSalespersonId = item.assignedSalespersonId;
-        if (item.assignedSalespersonName) payload.assignedSalespersonName = item.assignedSalespersonName;
-        if (item.nextFollowUpDate) payload.nextFollowUpDate = item.nextFollowUpDate;
-        if (item.nextAction) payload.nextAction = item.nextAction;
-        if (item.tags) payload.tags = item.tags;
-        if (item.dealValue !== undefined) payload.dealValue = item.dealValue;
-        if (item.expectedClosureDate) payload.expectedClosureDate = item.expectedClosureDate;
+        const payload = buildBusinessPayload(item, organizationId, now);
         batch.set(docRef, payload);
-        chunkMappings.push({ oldId: item.id, ref: docRef, payload });
+        chunkMappings.push({ oldId: item.id || '', ref: docRef, payload });
       });
 
       try {
@@ -312,7 +342,8 @@ export const businessService = {
           syncedCount++;
         });
       } catch (err) {
-        console.error('Batch commit failed during sync, falling back to single inserts:', err);
+        lastError = err;
+        console.warn('Batch commit failed during sync, falling back to single inserts:', err);
         for (const { oldId, payload } of chunkMappings) {
           try {
             const docRef = await addDoc(collection(db, COLLECTION_NAME), payload);
@@ -325,7 +356,8 @@ export const businessService = {
             }
             syncedCount++;
           } catch (singleErr) {
-            console.error('Single insert failed:', singleErr);
+            lastError = singleErr;
+            console.error('Single insert failed during sync:', singleErr);
             failedCount++;
           }
         }
@@ -333,6 +365,9 @@ export const businessService = {
     }
 
     saveLocalStore(mergeUniqueBusinesses(updatedLocal));
+    if (syncedCount === 0 && failedCount > 0 && lastError) {
+      handleFirestoreError(lastError, OperationType.WRITE, COLLECTION_NAME);
+    }
     return { syncedCount, failedCount, totalCount: totalFirestore + syncedCount };
   },
 
@@ -363,39 +398,21 @@ export const businessService = {
   async addBusiness(data: Omit<Business, 'id'>): Promise<Business> {
     const now = new Date().toISOString();
     const demo = isDemoSession() || data.organizationId === DEMO_ORG_ID;
-    const payload: Record<string, any> = {
-      organizationId: demo ? DEMO_ORG_ID : (data.organizationId || 'org_default'),
-      companyName: (data.companyName || '').trim(),
-      contactPerson: (data.contactPerson || '').trim(),
-      mobile: (data.mobile || '').trim(),
-      email: (data.email || '').trim(),
-      industry: (data.industry || 'General').trim(),
-      status: data.status || 'NEW',
-      createdAt: data.createdAt || now,
-      updatedAt: data.updatedAt || now
-    };
-    if (data.website) payload.website = data.website.trim();
-    if (data.subCategory) payload.subCategory = data.subCategory.trim();
-    if (data.city) payload.city = data.city.trim();
-    if (data.temperature) payload.temperature = data.temperature;
-    if (data.leadTemperature) payload.leadTemperature = data.leadTemperature;
-    if (data.assignedTelecaller) payload.assignedTelecaller = data.assignedTelecaller;
-    if (data.assignedTelecallerId) payload.assignedTelecallerId = data.assignedTelecallerId;
-    if (data.assignedTelecallerName) payload.assignedTelecallerName = data.assignedTelecallerName;
-    if (data.assignedSalesperson) payload.assignedSalesperson = data.assignedSalesperson;
-    if (data.assignedSalespersonId) payload.assignedSalespersonId = data.assignedSalespersonId;
-    if (data.assignedSalespersonName) payload.assignedSalespersonName = data.assignedSalespersonName;
-    if (data.nextFollowUpDate) payload.nextFollowUpDate = data.nextFollowUpDate;
-    if (data.nextAction) payload.nextAction = data.nextAction;
-    if (data.tags && data.tags.length > 0) payload.tags = data.tags;
-    if (data.dealValue !== undefined) payload.dealValue = data.dealValue;
-    if (data.expectedClosureDate) payload.expectedClosureDate = data.expectedClosureDate;
+    const payload = buildBusinessPayload(
+      { ...data, organizationId: demo ? DEMO_ORG_ID : (data.organizationId || 'org_default') },
+      demo ? DEMO_ORG_ID : 'org_default',
+      now
+    );
 
     let generatedId = `${demo ? 'demo_biz' : 'biz'}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
     if (!demo) {
-      const docRef = await addDoc(collection(db, COLLECTION_NAME), payload);
-      generatedId = docRef.id;
+      try {
+        const docRef = await addDoc(collection(db, COLLECTION_NAME), payload);
+        generatedId = docRef.id;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, COLLECTION_NAME);
+      }
     }
 
     const newBusiness: Business = {
@@ -417,36 +434,9 @@ export const businessService = {
     if (!businessesData.length) return [];
 
     const now = new Date().toISOString();
-    const preparedRecords = businessesData.map((data) => {
-      const payload: Record<string, any> = {
-        organizationId: data.organizationId || 'org_default',
-        companyName: (data.companyName || '').trim(),
-        contactPerson: (data.contactPerson || '').trim(),
-        mobile: (data.mobile || '').trim(),
-        email: (data.email || '').trim(),
-        industry: (data.industry || 'General').trim(),
-        status: data.status || 'NEW',
-        createdAt: data.createdAt || now,
-        updatedAt: data.updatedAt || now
-      };
-      if (data.website) payload.website = data.website.trim();
-      if (data.subCategory) payload.subCategory = data.subCategory.trim();
-      if (data.city) payload.city = data.city.trim();
-      if (data.temperature) payload.temperature = data.temperature;
-      if (data.leadTemperature) payload.leadTemperature = data.leadTemperature;
-      if (data.assignedTelecaller) payload.assignedTelecaller = data.assignedTelecaller;
-      if (data.assignedTelecallerId) payload.assignedTelecallerId = data.assignedTelecallerId;
-      if (data.assignedTelecallerName) payload.assignedTelecallerName = data.assignedTelecallerName;
-      if (data.assignedSalesperson) payload.assignedSalesperson = data.assignedSalesperson;
-      if (data.assignedSalespersonId) payload.assignedSalespersonId = data.assignedSalespersonId;
-      if (data.assignedSalespersonName) payload.assignedSalespersonName = data.assignedSalespersonName;
-      if (data.nextFollowUpDate) payload.nextFollowUpDate = data.nextFollowUpDate;
-      if (data.nextAction) payload.nextAction = data.nextAction;
-      if (data.tags && data.tags.length > 0) payload.tags = data.tags;
-      if (data.dealValue !== undefined) payload.dealValue = data.dealValue;
-      if (data.expectedClosureDate) payload.expectedClosureDate = data.expectedClosureDate;
-      return payload;
-    });
+    const preparedRecords = businessesData.map((data) =>
+      buildBusinessPayload(data, 'org_default', now)
+    );
 
     if (isDemoSession()) {
       const inserted: Business[] = preparedRecords.map((payload, idx) => ({
@@ -462,25 +452,28 @@ export const businessService = {
 
     const chunkSize = 100;
     const inserted: Business[] = [];
+    let remoteSavedCount = 0;
+    let lastError: unknown = null;
 
     for (let i = 0; i < preparedRecords.length; i += chunkSize) {
       const chunk = preparedRecords.slice(i, i + chunkSize);
       const batch = writeBatch(db);
       const chunkDocRefs: { ref: any; payload: any; tempId: string }[] = [];
 
-      chunk.forEach((payload) => {
+      chunk.forEach((payload, idx) => {
         const docRef = doc(collection(db, COLLECTION_NAME));
         batch.set(docRef, payload);
         chunkDocRefs.push({
           ref: docRef,
           payload,
-          tempId: docRef.id || `biz_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+          tempId: `biz_${Date.now()}_${i + idx}_${Math.random().toString(36).substring(2, 7)}`
         });
       });
 
       try {
         await batch.commit();
         chunkDocRefs.forEach(({ ref, payload }) => {
+          remoteSavedCount++;
           inserted.push({
             id: ref.id,
             ...payload
@@ -490,6 +483,7 @@ export const businessService = {
           onProgress(inserted.length, preparedRecords.length);
         }
       } catch (error) {
+        lastError = error;
         console.warn('Batch write to Firestore failed, falling back to single inserts:', error);
 
         for (const { payload, tempId } of chunkDocRefs) {
@@ -497,8 +491,10 @@ export const businessService = {
           try {
             const docRef = await addDoc(collection(db, COLLECTION_NAME), payload);
             recId = docRef.id;
-          } catch {
-            // keep local ID fallback for retry sync
+            remoteSavedCount++;
+          } catch (singleErr) {
+            lastError = singleErr;
+            // Keep genuine `biz_*` prefix so failed item stays marked unsynced
           }
 
           inserted.push({
@@ -513,6 +509,10 @@ export const businessService = {
       }
     }
 
+    if (remoteSavedCount === 0 && lastError) {
+      handleFirestoreError(lastError, OperationType.CREATE, COLLECTION_NAME);
+    }
+
     const currentLocal = getLocalStore();
     const updatedLocal = mergeUniqueBusinesses([...inserted, ...currentLocal]);
     saveLocalStore(updatedLocal);
@@ -522,25 +522,89 @@ export const businessService = {
 
   // Update existing business
   async updateBusiness(id: string, data: Partial<Business>): Promise<void> {
-    const updateData: Record<string, any> = {
-      updatedAt: new Date().toISOString()
+    if (!id) return;
+    const now = new Date().toISOString();
+    const firestorePatch: Record<string, any> = {
+      updatedAt: now
     };
+    const localPatch: Record<string, any> = {
+      updatedAt: now
+    };
+    const fieldsToDelete: string[] = [];
+
     Object.entries(data).forEach(([k, v]) => {
-      if (k !== 'id' && v !== undefined) {
-        updateData[k] = v;
+      if (k === 'id' || v === undefined) return;
+
+      if (v === null) {
+        firestorePatch[k] = deleteField();
+        fieldsToDelete.push(k);
+        return;
       }
+
+      let normalizedValue: any = v;
+      if (k === 'email') {
+        normalizedValue = normalizeEmail(String(v));
+      } else if (k === 'website') {
+        const cleanWeb = normalizeWebsite(String(v));
+        if (!cleanWeb) {
+          firestorePatch[k] = deleteField();
+          fieldsToDelete.push(k);
+          return;
+        }
+        normalizedValue = cleanWeb;
+      } else if (typeof v === 'string') {
+        normalizedValue = v.trim();
+      }
+
+      firestorePatch[k] = normalizedValue;
+      localPatch[k] = normalizedValue;
     });
 
-    if (!isDemoSession() && !isLocalOnlyId(id)) {
-      const docRef = doc(db, COLLECTION_NAME, id);
-      await updateDoc(docRef, updateData);
+    const demo = isDemoSession() || id.startsWith('demo_');
+
+    if (!demo && !isLocalOnlyId(id)) {
+      try {
+        const docRef = doc(db, COLLECTION_NAME, id);
+        await updateDoc(docRef, firestorePatch);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `${COLLECTION_NAME}/${id}`);
+      }
     }
 
-    const storageOrg = isDemoSession() ? DEMO_ORG_ID : undefined;
+    const storageOrg = demo ? DEMO_ORG_ID : undefined;
     const localStore = getLocalStore(storageOrg);
     const index = localStore.findIndex((b) => b.id === id);
+
     if (index !== -1) {
-      localStore[index] = { ...localStore[index], ...updateData };
+      const updatedRecord: Record<string, any> = {
+        ...localStore[index],
+        ...localPatch
+      };
+      fieldsToDelete.forEach((field) => {
+        delete updatedRecord[field];
+      });
+
+      // If this was a non-demo offline `biz_*` record, promote it into Firestore now
+      if (!demo && isLocalOnlyId(id)) {
+        try {
+          const promotePayload = buildBusinessPayload(
+            updatedRecord as Partial<Business>,
+            updatedRecord.organizationId || 'org_default',
+            now
+          );
+          const docRef = await addDoc(collection(db, COLLECTION_NAME), promotePayload);
+          localStore[index] = {
+            id: docRef.id,
+            ...promotePayload
+          } as Business;
+        } catch (err) {
+          console.warn('Could not promote offline record during update:', err);
+          localStore[index] = updatedRecord as Business;
+        }
+      } else {
+        localStore[index] = updatedRecord as Business;
+      }
+
       saveLocalStore(localStore, storageOrg);
     }
   },
@@ -551,8 +615,12 @@ export const businessService = {
     const demo = isDemoSession() || id.startsWith('demo_');
 
     if (!demo && !isLocalOnlyId(id)) {
-      const docRef = doc(db, COLLECTION_NAME, id);
-      await deleteDoc(docRef);
+      try {
+        const docRef = doc(db, COLLECTION_NAME, id);
+        await deleteDoc(docRef);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `${COLLECTION_NAME}/${id}`);
+      }
     }
 
     const storageOrg = demo ? DEMO_ORG_ID : undefined;
@@ -576,7 +644,11 @@ export const businessService = {
         chunk.forEach((id) => {
           batch.delete(doc(db, COLLECTION_NAME, id));
         });
-        await batch.commit();
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, COLLECTION_NAME);
+        }
       }
     }
 
@@ -594,8 +666,8 @@ export const businessService = {
   ): Promise<void> {
     if (!businessIds.length) return;
     const now = new Date().toISOString();
-    const cleanCat = (category || 'General').trim();
-    const cleanSub = (subCategory || '').trim();
+    const cleanCat = (category || 'General').trim().slice(0, 120) || 'General';
+    const cleanSub = (subCategory || '').trim().slice(0, 120);
 
     if (!isDemoSession()) {
       const chunkSize = 100;
@@ -614,7 +686,11 @@ export const businessService = {
           }
         });
         if (hasRemote) {
-          await batch.commit();
+          try {
+            await batch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, COLLECTION_NAME);
+          }
         }
       }
     }

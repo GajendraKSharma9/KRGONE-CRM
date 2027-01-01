@@ -640,9 +640,9 @@ export const authService = {
         throw new Error('Password should be at least 6 characters long.');
       }
       if (authError.code === 'auth/operation-not-allowed') {
-        throw new Error('Email/Password authentication is not enabled in Firebase Console.');
+        throw new Error('Email/Password sign-in is currently disabled. Please contact your administrator.');
       }
-      throw new Error(authError.message || 'Failed to create real Firebase Auth user.');
+      throw new Error(authError.message || 'Failed to create team user account.');
     }
 
     const now = new Date().toISOString();

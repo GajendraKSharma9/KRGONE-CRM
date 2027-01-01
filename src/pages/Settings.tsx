@@ -242,9 +242,9 @@ export const Settings: React.FC<SettingsProps> = ({ user }) => {
       });
 
       if (created.emailSent) {
-        setSuccessMsg(`Real Firebase Auth account created for ${created.name}! Password setup link sent.`);
+        setSuccessMsg(`Team account created for ${created.name}! Password setup link sent.`);
       } else {
-        setSuccessMsg(`Real Firebase Auth account created for ${created.name}! (Note: Auto email delivery skipped/failed; use Password Setup Link button).`);
+        setSuccessMsg(`Team account created for ${created.name}! (Note: Auto email delivery skipped/failed; use Password Setup Link button).`);
       }
       setTimeout(() => setSuccessMsg(''), 6000);
     } catch (err: any) {
@@ -607,7 +607,7 @@ export const Settings: React.FC<SettingsProps> = ({ user }) => {
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
                 <tr>
                   <th className="p-3">Name</th>
-                  <th className="p-3">Email & Firebase Auth UID</th>
+                  <th className="p-3">Email & Account ID</th>
                   <th className="p-3">Role</th>
                   <th className="p-3">Monthly Target</th>
                   <th className="p-3">Status</th>
@@ -623,13 +623,13 @@ export const Settings: React.FC<SettingsProps> = ({ user }) => {
                         <div className="flex items-center space-x-1.5">
                           <span>{member.name}</span>
                           <span className="text-[9px] bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-bold border border-indigo-100">
-                            Firebase Auth
+                            Verified
                           </span>
                         </div>
                       </td>
                       <td className="p-3 text-slate-600 font-mono">
                         <div>{member.email}</div>
-                        <div className="text-[10px] text-slate-400">UID: {member.uid}</div>
+                        <div className="text-[10px] text-slate-400">ID: {member.uid}</div>
                       </td>
                       <td className="p-3">
                         <select
@@ -803,14 +803,14 @@ export const Settings: React.FC<SettingsProps> = ({ user }) => {
           setIsAddMemberModalOpen(false);
           setCreatedMemberDetails(null);
         }} 
-        title="Add Team Member (Firebase Auth)"
+        title="Add Team Member"
       >
         {createdMemberDetails ? (
           <div className="space-y-4 py-2">
             <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2">
               <div className="flex items-center space-x-2 text-emerald-800 font-bold text-xs">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>Real Firebase Authentication Account Created!</span>
+                <span>Team Member Account Created!</span>
               </div>
               <p className="text-xs text-emerald-700">
                 A password setup/reset email has been automatically dispatched to <strong>{createdMemberDetails.email}</strong>.
@@ -820,7 +820,7 @@ export const Settings: React.FC<SettingsProps> = ({ user }) => {
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs space-y-2 font-mono">
               <div><span className="font-bold text-slate-500">Email:</span> {createdMemberDetails.email}</div>
               <div><span className="font-bold text-slate-500">Temp Password:</span> {createdMemberDetails.tempPass}</div>
-              <div><span className="font-bold text-slate-500">Firebase Auth UID:</span> {createdMemberDetails.uid}</div>
+              <div><span className="font-bold text-slate-500">Account ID:</span> {createdMemberDetails.uid}</div>
             </div>
 
             <div className="flex justify-end pt-2">
@@ -842,7 +842,7 @@ export const Settings: React.FC<SettingsProps> = ({ user }) => {
         ) : (
           <form onSubmit={handleAddTeamMember} className="space-y-4">
             <div className="p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl text-[11px] text-indigo-900 leading-relaxed">
-              🔑 <strong>Real Firebase Authentication:</strong> Creates a genuine Firebase Auth account with a real UID. The Manager session will remain logged in. An automated setup email is sent so the employee can set their password.
+              🔑 <strong>Team Account Setup:</strong> Creates a verified login account with its own credentials while keeping your Manager session signed in. An automated setup email is sent so the employee can set their password.
             </div>
 
             <div>
@@ -908,7 +908,7 @@ export const Settings: React.FC<SettingsProps> = ({ user }) => {
                 disabled={addingMember}
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl shadow-xs"
               >
-                {addingMember ? 'Creating Firebase Auth...' : 'Create Team Member'}
+                {addingMember ? 'Creating Account...' : 'Create Team Member'}
               </button>
             </div>
           </form>

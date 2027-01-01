@@ -24,7 +24,8 @@ import {
   ShieldAlert,
   Zap,
   TrendingUp,
-  Sparkles
+  Sparkles,
+  Globe
 } from 'lucide-react';
 import { UserProfile, Business, Activity, ActivityType, Organization, ActiveOutreachDraft } from '../types';
 import { businessService } from '../services/businessService';
@@ -41,6 +42,7 @@ import {
 import { Modal } from '../components/Modal';
 import { CommunicationQuickActions } from '../components/CommunicationQuickActions';
 import { QuickActivityModal } from '../components/QuickActivityModal';
+import { toSafeWebsiteHref, formatWebsiteLabel, formatUserFriendlyError } from '../utils/contactFormat';
 
 interface DashboardProps {
   user: UserProfile;
@@ -165,7 +167,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
       await loadDashboardData();
     } catch (err: any) {
       console.error('Sync failed:', err);
-      setSyncMessage(`Sync failed: ${err.message || 'Unknown error'}`);
+      setSyncMessage(`Sync failed: ${formatUserFriendlyError(err)}`);
     } finally {
       setSyncing(false);
     }
@@ -1286,11 +1288,38 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
                     <tr key={biz.id} className="hover:bg-slate-50 transition-colors">
                       <td className="py-3 px-3">
                         <span className="font-bold text-slate-900 block">{biz.companyName}</span>
-                        <span className="text-[11px] text-slate-500">{biz.industry}</span>
+                        <span className="text-[11px] text-slate-500 block">{biz.industry}</span>
+                        {(() => {
+                          const safeHref = toSafeWebsiteHref(biz.website);
+                          if (!safeHref) return null;
+                          return (
+                            <a
+                              href={safeHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[10px] text-blue-600 hover:underline inline-flex items-center gap-1 mt-0.5"
+                            >
+                              <Globe className="w-3 h-3 shrink-0" />
+                              <span className="truncate max-w-[160px]">{formatWebsiteLabel(biz.website)}</span>
+                            </a>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-3">
                         <span className="font-medium text-slate-800 block">{biz.contactPerson || 'N/A'}</span>
-                        <span className="text-[11px] text-slate-500 font-mono">{biz.mobile || biz.email}</span>
+                        {biz.mobile && (
+                          <span className="text-[11px] text-slate-600 font-mono block">{biz.mobile}</span>
+                        )}
+                        {biz.email && (
+                          <a
+                            href={`mailto:${biz.email}`}
+                            className="text-[11px] text-blue-700 hover:underline inline-flex items-center gap-1 truncate max-w-[180px]"
+                            title={biz.email}
+                          >
+                            <Mail className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{biz.email}</span>
+                          </a>
+                        )}
                       </td>
                       <td className="py-3 px-3">
                         <div className="flex items-center space-x-1.5">
@@ -1405,7 +1434,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
                 <div key={biz.id} className="py-3 flex items-center justify-between">
                   <div>
                     <p className="text-sm font-semibold text-slate-800">{biz.companyName}</p>
-                    <p className="text-xs text-slate-500">{biz.contactPerson || 'No contact'} • {biz.industry}</p>
+                    <p className="text-xs text-slate-500">
+                      {biz.contactPerson || 'No contact'} • {biz.industry}
+                      {biz.email ? ` • ${biz.email}` : ''}
+                    </p>
+                    {(() => {
+                      const safeHref = toSafeWebsiteHref(biz.website);
+                      if (!safeHref) return null;
+                      return (
+                        <a
+                          href={safeHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-1 mt-0.5"
+                        >
+                          <Globe className="w-3 h-3 shrink-0" />
+                          <span className="truncate max-w-[220px]">{formatWebsiteLabel(biz.website)}</span>
+                        </a>
+                      );
+                    })()}
                   </div>
                   <div className="flex items-center space-x-2">
                     <span

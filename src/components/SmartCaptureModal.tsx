@@ -304,7 +304,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
         filter: options.filterMode,
         rotation: options.rotation,
         cropRect: options.useCrop ? options.cropRect : null,
-        maxDimension: 2048
+        maxDimension: 1680
       });
 
       setCapturedFiles((prev) =>
@@ -439,7 +439,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
         filter: defaultFilter,
         rotation: 0,
         cropRect: useCrop ? cropRect : null,
-        maxDimension: 2048
+        maxDimension: 1680
       });
 
       const labelTag =
@@ -505,12 +505,12 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
             useCrop: false
           });
         } else {
-          // Optimize resolution (up to 2048px) & enhance text legibility immediately
+          // Optimize resolution (up to 1680px) & enhance text legibility immediately
           const processed = await processDocumentImage(base64Obj.data, {
             filter: defaultFilter,
             rotation: 0,
             cropRect: null,
-            maxDimension: 2048
+            maxDimension: 1680
           });
 
           newItems.push({
@@ -584,7 +584,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
     });
   };
 
-  // Run AI Extraction via server-side Gemini endpoint
+  // Run document extraction endpoint
   const handleRunAiExtraction = async () => {
     if (capturedFiles.length === 0) {
       setExtractError('Please snap an A4 document / card or upload an image/PDF first.');
@@ -593,7 +593,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
 
     setIsExtracting(true);
     setExtractError(null);
-    setExtractProgress({ current: 0, total: capturedFiles.length, message: 'Preparing enhanced pages for OCR...' });
+    setExtractProgress({ current: 0, total: capturedFiles.length, message: 'Preparing enhanced pages for scan...' });
     stopCamera();
 
     try {
@@ -612,7 +612,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
 
       if (!results || results.length === 0) {
         setExtractError(
-          'No business details detected. Try switching the scan filter to "B&W Scan" or tapping to zoom and confirm micro-text clarity.'
+          'No business details detected. Try switching the scan filter to "B&W Doc" or tapping to zoom and confirm micro-text clarity.'
         );
       } else {
         setExtractedRecords(results);
@@ -620,7 +620,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
       }
     } catch (err: any) {
       console.error('Extraction error:', err);
-      setExtractError(err.message || 'AI Extraction failed. Please try again.');
+      setExtractError(err.message || 'Document extraction failed. Please try again.');
     } finally {
       setIsExtracting(false);
       setExtractProgress(null);
@@ -1028,7 +1028,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                     Click to select or drag & drop A4 scans, photos, or PDFs
                   </p>
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Automatically optimizes resolution (up to 2048px) & sharpens small/soft text for fast AI OCR. Supports .jpg, .png, .webp & multi-page .pdf
+                    Automatically optimizes framing & sharpens small/soft text for fast document reading. Supports .jpg, .png, .webp & multi-page .pdf
                   </p>
                 </div>
 
@@ -1058,7 +1058,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-700">
-                    Ready for AI OCR ({capturedFiles.length} Page{capturedFiles.length > 1 ? 's' : ''}) — Click magnifying glass to verify fine print
+                    Ready to Scan ({capturedFiles.length} Page{capturedFiles.length > 1 ? 's' : ''}) — Click expand icon to verify fine print
                   </span>
                   <button
                     onClick={() => setCapturedFiles([])}
@@ -1204,7 +1204,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
 
               <div className="space-y-1">
                 <label className="block text-xs font-bold text-slate-700">
-                  AI OCR Speed / Accuracy Mode
+                  Scan Speed / Clarity Mode
                 </label>
                 <div className="flex bg-slate-100 p-1 rounded-xl text-[11px] font-bold">
                   <button
@@ -1226,7 +1226,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                         ? 'bg-slate-900 text-white shadow-2xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
-                    title="Extra reasoning pass for severely blurred or handwritten sheets"
+                    title="Extra pass for severely blurred or handwritten sheets"
                   >
                     Deep Blur
                   </button>
@@ -1250,7 +1250,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
               <div>
                 <h4 className="text-sm font-bold text-slate-800 flex items-center space-x-2">
                   <CheckCircle className="w-4 h-4 text-emerald-600" />
-                  <span>AI Extraction Complete ({extractedRecords.length} Records)</span>
+                  <span>Extraction Complete ({extractedRecords.length} Records)</span>
                 </h4>
                 <p className="text-xs text-slate-500">
                   Review or fine-tune any extracted row before importing into your workspace database.
@@ -1500,7 +1500,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
                     <span>
-                      {extractProgress?.message || 'Gemini AI Reading Document...'}
+                      {extractProgress?.message || 'Reading document...'}
                       {extractElapsedSec > 0 ? ` (${extractElapsedSec}s)` : ''}
                     </span>
                   </>
@@ -1508,7 +1508,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                   <>
                     <Sparkles className="w-4 h-4 text-blue-200" />
                     <span>
-                      Extract {capturedFiles.length} Page(s) ({deepScan ? 'Deep Blur OCR' : 'Fast HD OCR'})
+                      Extract {capturedFiles.length} Page(s) ({deepScan ? 'Deep Blur Scan' : 'Fast HD Scan'})
                     </span>
                   </>
                 )}

@@ -49,6 +49,13 @@ import { OutreachDraftModal } from '../components/OutreachDraftModal';
 import { CategoryManagerModal } from '../components/CategoryManagerModal';
 import { OmnichannelTouchBar, getLeadOutreachSummary } from '../components/OmnichannelTouchBar';
 import { Download, ShieldAlert, HeartPulse, Hash } from 'lucide-react';
+import {
+  normalizeEmail,
+  normalizeWebsite,
+  toSafeWebsiteHref,
+  formatWebsiteLabel,
+  formatUserFriendlyError
+} from '../utils/contactFormat';
 
 interface BusinessesProps {
   user: UserProfile;
@@ -63,25 +70,6 @@ const PIPELINE_STAGES: { key: BusinessStatus; label: string; headerColor: string
   { key: 'WON', label: 'WON', headerColor: 'bg-emerald-600 text-white', badgeColor: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   { key: 'LOST', label: 'LOST', headerColor: 'bg-rose-600 text-white', badgeColor: 'bg-rose-50 text-rose-700 border-rose-200' }
 ];
-
-function toSafeWebsiteHref(raw?: string): string | null {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return null;
-  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function formatWebsiteLabel(raw?: string): string {
-  return (raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-}
 
 export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => {
   const navigate = useNavigate();
@@ -234,7 +222,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       }
     } catch (err: any) {
       console.error('Error syncing to cloud:', err);
-      setError(err.message || 'Failed to sync contacts to Cloud Database.');
+      setError(formatUserFriendlyError(err, 'Failed to sync contacts to Cloud Database.'));
     } finally {
       setSyncing(false);
     }
@@ -464,7 +452,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       setTimeout(() => setSuccessMessage(''), 3000);
     } catch (err: any) {
       console.error('Failed to update stage:', err);
-      alert('Failed to update stage: ' + err.message);
+      alert('Failed to update stage: ' + formatUserFriendlyError(err));
     }
   };
 
@@ -513,7 +501,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       await loadBusinesses();
     } catch (err: any) {
       console.error('Failed bulk assignment:', err);
-      setError('Failed bulk assignment: ' + err.message);
+      setError('Failed bulk assignment: ' + formatUserFriendlyError(err));
     } finally {
       setBulkAssigning(false);
     }
@@ -542,7 +530,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       setBulkSubCategory('');
     } catch (err: any) {
       console.error('Failed bulk category move:', err);
-      setError('Failed moving contacts: ' + err.message);
+      setError('Failed moving contacts: ' + formatUserFriendlyError(err));
     } finally {
       setBulkAssigning(false);
     }
@@ -564,7 +552,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       setInlineCatBizId(null);
       showSuccess(`Updated category to ${cleanCat}${cleanSub ? ` → ${cleanSub}` : ''}`);
     } catch (err: any) {
-      alert('Failed updating category: ' + err.message);
+      alert('Failed updating category: ' + formatUserFriendlyError(err));
     }
   };
 
@@ -943,16 +931,18 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       setSaving(true);
       const cleanCat = (formData.industry || 'General').trim() || 'General';
       const cleanSub = (formData.subCategory || '').trim();
+      const cleanEmail = normalizeEmail(formData.email);
+      const cleanWebsite = normalizeWebsite(formData.website);
       const newBiz = await businessService.addBusiness({
         organizationId: user.organizationId,
-        companyName: formData.companyName,
-        contactPerson: formData.contactPerson,
-        mobile: formData.mobile,
-        email: formData.email,
-        website: formData.website,
+        companyName: formData.companyName.trim(),
+        contactPerson: formData.contactPerson.trim(),
+        mobile: formData.mobile.trim(),
+        email: cleanEmail,
+        website: cleanWebsite,
         industry: cleanCat,
         subCategory: cleanSub,
-        city: formData.city,
+        city: formData.city.trim(),
         status: formData.status,
         temperature: formData.temperature,
         assignedTelecaller: formData.assignedTelecaller,
@@ -972,7 +962,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       showSuccess('Business created successfully!');
     } catch (err: any) {
       console.error('Error adding business:', err);
-      alert('Failed to add business: ' + err.message);
+      alert('Failed to add business: ' + formatUserFriendlyError(err));
     } finally {
       setSaving(false);
     }
@@ -987,15 +977,17 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       setSaving(true);
       const cleanCat = (formData.industry || 'General').trim() || 'General';
       const cleanSub = (formData.subCategory || '').trim();
+      const cleanEmail = normalizeEmail(formData.email);
+      const cleanWebsite = normalizeWebsite(formData.website);
       await businessService.updateBusiness(selectedBusiness.id, {
-        companyName: formData.companyName,
-        contactPerson: formData.contactPerson,
-        mobile: formData.mobile,
-        email: formData.email,
-        website: formData.website,
+        companyName: formData.companyName.trim(),
+        contactPerson: formData.contactPerson.trim(),
+        mobile: formData.mobile.trim(),
+        email: cleanEmail,
+        website: cleanWebsite || (null as any),
         industry: cleanCat,
         subCategory: cleanSub,
-        city: formData.city,
+        city: formData.city.trim(),
         status: formData.status,
         temperature: formData.temperature,
         assignedTelecaller: formData.assignedTelecaller,
@@ -1003,14 +995,20 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
         nextFollowUpDate: formData.nextFollowUpDate,
         nextAction: formData.nextAction,
         tags: formData.tags,
-        dealValue: formData.dealValue !== '' ? Number(formData.dealValue) : null,
-        expectedClosureDate: formData.expectedClosureDate || null
+        dealValue: formData.dealValue !== '' ? Number(formData.dealValue) : (null as any),
+        expectedClosureDate: formData.expectedClosureDate || (null as any)
       });
 
       await syncCustomCategoryIfNeeded(cleanCat, cleanSub);
       setBusinesses(prev => prev.map(b => b.id === selectedBusiness.id ? {
         ...b,
         ...formData,
+        companyName: formData.companyName.trim(),
+        contactPerson: formData.contactPerson.trim(),
+        mobile: formData.mobile.trim(),
+        email: cleanEmail,
+        website: cleanWebsite,
+        city: formData.city.trim(),
         industry: cleanCat,
         subCategory: cleanSub,
         dealValue: formData.dealValue !== '' ? Number(formData.dealValue) : undefined,
@@ -1022,7 +1020,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       showSuccess('Business updated successfully!');
     } catch (err: any) {
       console.error('Error updating business:', err);
-      alert('Failed to update business: ' + err.message);
+      alert('Failed to update business: ' + formatUserFriendlyError(err));
     } finally {
       setSaving(false);
     }
@@ -1041,7 +1039,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
     } catch (err: any) {
       console.error('Error deleting business:', err);
       setIsDeleteModalOpen(false);
-      setError('Failed to delete business: ' + (err.message || 'Unknown error'));
+      setError('Failed to delete business: ' + formatUserFriendlyError(err));
     } finally {
       setSaving(false);
     }
@@ -1062,7 +1060,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
       showSuccess(`Successfully deleted ${idsToRemove.length} business record(s).`);
     } catch (err: any) {
       console.error('Error deleting businesses in bulk:', err);
-      setError('Failed to delete business records: ' + (err.message || 'Unknown error'));
+      setError('Failed to delete business records: ' + formatUserFriendlyError(err));
     } finally {
       setSaving(false);
     }
@@ -1145,7 +1143,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
             onClick={handleSyncToCloud}
             disabled={syncing}
             className="inline-flex items-center justify-center space-x-2 px-4 py-2.5 bg-amber-400 hover:bg-amber-500 active:bg-amber-600 text-slate-950 font-extrabold text-xs rounded-xl shadow-sm transition-all cursor-pointer border border-amber-500 disabled:opacity-50"
-            title="Sync records to Cloud Database (default)"
+            title="Sync records to Cloud Database"
           >
             <CloudUpload className={`w-4 h-4 text-amber-950 ${syncing ? 'animate-bounce' : ''}`} />
             <span>
@@ -1204,7 +1202,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                 Cloud Database Sync Engine
               </h3>
               <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-full text-[10px] font-bold">
-                Target: (default)
+                Live Cloud Sync
               </span>
             </div>
             <p className="text-xs text-slate-300 mt-1">
@@ -1270,7 +1268,7 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
             className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-700 font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="All">All Time</option>
-            <option value="ThisMonth">This Month (Aug 2026)</option>
+            <option value="ThisMonth">This Month</option>
             <option value="Last30Days">Last 30 Days</option>
             <option value="ThisYear">This Year</option>
           </select>
@@ -2698,8 +2696,8 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                         )}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5">Company / City</th>
-                    <th className="px-4 py-3.5">Contact Person &amp; Email</th>
+                    <th className="px-4 py-3.5">Company / City / Website</th>
+                    <th className="px-4 py-3.5">Contact, Mobile &amp; Email</th>
                     <th className="px-4 py-3.5">Status & Temp</th>
                     <th className="px-4 py-3.5">Health & Age</th>
                     <th className="px-4 py-3.5">Outreach Channels (✉️ 💬 📞)</th>
@@ -2828,18 +2826,33 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                           )}
                           {(() => {
                             const safeHref = toSafeWebsiteHref(biz.website);
-                            if (!safeHref) return null;
+                            if (safeHref) {
+                              return (
+                                <a
+                                  href={safeHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={biz.website}
+                                  className="mt-1 inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline font-semibold"
+                                >
+                                  <Globe className="w-3 h-3 shrink-0" />
+                                  <span className="truncate max-w-[210px]">{formatWebsiteLabel(biz.website)}</span>
+                                </a>
+                              );
+                            }
+                            if (biz.website && biz.website.trim()) {
+                              return (
+                                <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-slate-600 font-medium">
+                                  <Globe className="w-3 h-3 shrink-0 text-slate-400" />
+                                  <span className="truncate max-w-[210px]">{biz.website.trim()}</span>
+                                </span>
+                              );
+                            }
                             return (
-                              <a
-                                href={safeHref}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={biz.website}
-                                className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline font-medium"
-                              >
+                              <span className="mt-1 inline-flex items-center gap-1 text-[10px] text-slate-400 italic">
                                 <Globe className="w-3 h-3 shrink-0" />
-                                <span className="truncate max-w-[200px]">{formatWebsiteLabel(biz.website)}</span>
-                              </a>
+                                <span>No website</span>
+                              </span>
                             );
                           })()}
                           {biz.dealValue !== undefined && biz.dealValue !== null && biz.dealValue !== 0 && (
@@ -2860,8 +2873,8 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                             </div>
                           )}
                         </td>
-                        <td className="px-5 py-3.5">
-                          <p className="text-slate-800 font-medium">{biz.contactPerson || '-'}</p>
+                        <td className="px-4 py-3.5">
+                          <p className="text-slate-800 font-semibold">{biz.contactPerson || 'N/A'}</p>
                           {biz.mobile && (
                             <a
                               href={`tel:${biz.mobile}`}
@@ -2871,17 +2884,20 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                               <span>{biz.mobile}</span>
                             </a>
                           )}
-                          {biz.email ? (
+                          {biz.email && biz.email.trim() ? (
                             <a
-                              href={`mailto:${biz.email}`}
-                              title={biz.email}
-                              className="text-[11px] text-slate-600 hover:text-blue-600 hover:underline mt-0.5 flex items-center gap-1"
+                              href={`mailto:${biz.email.trim()}`}
+                              title={biz.email.trim()}
+                              className="text-[11px] text-blue-700 hover:text-blue-800 hover:underline mt-0.5 flex items-center gap-1 font-medium"
                             >
-                              <MailIcon className="w-3 h-3 text-slate-400 shrink-0" />
-                              <span className="truncate max-w-[190px]">{biz.email}</span>
+                              <MailIcon className="w-3 h-3 text-blue-500 shrink-0" />
+                              <span className="truncate max-w-[200px]">{biz.email.trim()}</span>
                             </a>
                           ) : (
-                            !biz.mobile && <p className="text-[11px] text-slate-400 mt-0.5">-</p>
+                            <span className="text-[10px] text-slate-400 italic mt-0.5 flex items-center gap-1">
+                              <MailIcon className="w-3 h-3 shrink-0" />
+                              <span>No email</span>
+                            </span>
                           )}
                         </td>
                         <td className="px-5 py-3.5">
@@ -3023,10 +3039,10 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                           )}
                         </td>
                         <td className="px-4 py-3.5 text-xs text-slate-600">
-                          {biz.email ? (
-                            <a href={`mailto:${biz.email}`} className="hover:text-blue-600 hover:underline flex items-center">
-                              <MailIcon className="w-3.5 h-3.5 text-slate-400 mr-1.5 shrink-0" />
-                              <span className="truncate max-w-[150px]" title={biz.email}>{biz.email}</span>
+                          {biz.email && biz.email.trim() ? (
+                            <a href={`mailto:${biz.email.trim()}`} className="hover:text-blue-600 hover:underline flex items-center">
+                              <MailIcon className="w-3.5 h-3.5 text-blue-500 mr-1.5 shrink-0" />
+                              <span className="truncate max-w-[170px]" title={biz.email.trim()}>{biz.email.trim()}</span>
                             </a>
                           ) : (
                             <span className="text-slate-400 italic font-normal">-</span>
@@ -3035,21 +3051,29 @@ export const Businesses: React.FC<BusinessesProps> = ({ user, defaultView }) => 
                         <td className="px-4 py-3.5 text-xs text-slate-600">
                           {(() => {
                             const safeHref = toSafeWebsiteHref(biz.website);
-                            if (!safeHref) {
-                              return <span className="text-slate-400 italic font-normal">-</span>;
+                            if (safeHref) {
+                              return (
+                                <a
+                                  href={safeHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={biz.website}
+                                  className="text-blue-600 hover:underline flex items-center"
+                                >
+                                  <Globe className="w-3.5 h-3.5 text-blue-500 mr-1.5 shrink-0" />
+                                  <span className="truncate max-w-[160px]">{formatWebsiteLabel(biz.website)}</span>
+                                </a>
+                              );
                             }
-                            return (
-                              <a
-                                href={safeHref}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={biz.website}
-                                className="text-blue-600 hover:underline flex items-center"
-                              >
-                                <Globe className="w-3.5 h-3.5 text-blue-500 mr-1.5 shrink-0" />
-                                <span className="truncate max-w-[150px]">{formatWebsiteLabel(biz.website)}</span>
-                              </a>
-                            );
+                            if (biz.website && biz.website.trim()) {
+                              return (
+                                <span className="text-slate-600 flex items-center" title={biz.website}>
+                                  <Globe className="w-3.5 h-3.5 text-slate-400 mr-1.5 shrink-0" />
+                                  <span className="truncate max-w-[160px]">{biz.website.trim()}</span>
+                                </span>
+                              );
+                            }
+                            return <span className="text-slate-400 italic font-normal">-</span>;
                           })()}
                         </td>
                         <td className="px-4 py-3.5 min-w-[200px]">

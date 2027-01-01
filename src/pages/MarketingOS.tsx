@@ -384,12 +384,9 @@ export default function MarketingOS({ user }: MarketingOSProps) {
     try {
       setSeeding(true);
       setError('');
-      setSeedStatus('Ensuring user profile exists in Firestore...');
+      setSeedStatus('Syncing workspace profile...');
 
-      // Auto-ensure user's profile is fully registered and role is 'Manager' in Firestore,
-      // so security rules' exists() and isManager() helper checks succeed flawlessly.
       if (!user.isDemo && authUid !== 'demo_manager_uid') {
-        console.log("[SEED DIAGNOSTIC] Step 1.5: Ensuring user profile exists in Firestore with Manager role...");
         try {
           const userRef = doc(db, 'users', authUid);
           await setDoc(userRef, {
@@ -401,11 +398,9 @@ export default function MarketingOS({ user }: MarketingOSProps) {
             organizationId: orgId,
             updatedAt: new Date().toISOString()
           }, { merge: true });
-          console.log("[SEED DIAGNOSTIC] User profile successfully merged in Firestore.");
-          setSeedStatus('User profile successfully merged in Firestore.');
+          setSeedStatus('Workspace profile synced.');
         } catch (profileErr: any) {
-          console.warn("[SEED DIAGNOSTIC] Non-fatal profile merge issue:", profileErr);
-          setSeedStatus(`Profile merge note: ${profileErr.message || profileErr}`);
+          setSeedStatus(`Profile sync note: ${profileErr.message || profileErr}`);
         }
       }
 
@@ -613,26 +608,22 @@ export default function MarketingOS({ user }: MarketingOSProps) {
         }
       }
 
-      // 11. Final number of channels returned from Firestore
-      setSeedStatus('Verifying final channels from Firestore...');
-      console.log("[SEED DIAGNOSTIC] Step 3: Verifying final channels from Firestore...");
+      setSeedStatus('Verifying final marketing channels...');
       const finalChannels = await marketingService.getChannels(orgId);
       const finalCount = finalChannels ? finalChannels.length : 0;
-      console.log("[SEED DIAGNOSTIC] Final number of channels in Firestore:", finalCount);
 
       setSeedStatus('Success');
       await loadData();
       alert(`Successfully seeded channels and SOPs!\n\n- Standard channels created: ${channelsCreatedCount}\n- SOPs created: ${sopsCreatedCount}\n- Total channels now: ${finalCount}`);
     } catch (err: any) {
-      console.error("[SEED DIAGNOSTIC] Seeding transaction failed:", err);
+      console.error('Seeding transaction failed:', err);
       setSeedStatus('Failed');
       
-      // Parse any FirestoreErrorInfo JSON thrown by handleFirestoreError
       let parsedErrorStr = '';
       try {
         const parsed = JSON.parse(err.message);
         if (parsed && parsed.error) {
-          parsedErrorStr = `\nFirebase Error Code/Message: ${parsed.error}\nPath: ${parsed.path}\nOperation: ${parsed.operationType}`;
+          parsedErrorStr = `\nSync Error: ${parsed.error}`;
         }
       } catch {
         parsedErrorStr = `\nError details: ${err?.message || err}`;

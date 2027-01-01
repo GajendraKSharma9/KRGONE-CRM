@@ -24,7 +24,7 @@ async function startServer() {
       ""
     ).trim();
     if (!apiKey) {
-      throw new Error("GEMINI_API_KEY environment variable is required on the server.");
+      throw new Error("Document extraction service is not configured on the server.");
     }
     return new GoogleGenAI({
       apiKey,
@@ -217,7 +217,7 @@ Rules:
         input: inputBlocks,
         system_instruction: systemInstruction,
         generation_config: {
-          thinking_level: deepScan ? "medium" : "low",
+          thinking_level: deepScan ? "medium" : "minimal",
         },
         store: false,
         response_format: {

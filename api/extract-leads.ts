@@ -32,7 +32,7 @@ export default async function handler(req: any, res: any) {
     if (!apiKey) {
       return res.status(500).json({
         error:
-          "GEMINI_API_KEY is not available in this server deployment. If you added it in Vercel Environment Variables, please ensure it is enabled for Production & Preview and trigger a Redeploy (or check Settings > Secrets if running in preview).",
+          "Document extraction service is not configured in this deployment. Please contact your administrator.",
       });
     }
 
@@ -84,7 +84,7 @@ Rules:
       input: inputBlocks,
       system_instruction: systemInstruction,
       generation_config: {
-        thinking_level: deepScan ? "medium" : "low",
+        thinking_level: deepScan ? "medium" : "minimal",
       },
       store: false,
       response_format: {

@@ -27,7 +27,7 @@ export const DEMO_CREDENTIALS = {
 
 const DEMO_SESSION_KEY = 'krg_demo_session_active';
 const DEMO_SEED_VERSION_KEY = 'krg_demo_seed_version';
-const CURRENT_DEMO_SEED_VERSION = 'v3';
+const CURRENT_DEMO_SEED_VERSION = 'v4';
 
 export const DEMO_STORAGE_KEYS = {
   org: 'krg_demo_org',
@@ -466,6 +466,7 @@ function buildSeedData() {
       contactPerson: 'Prakash Iyer',
       mobile: '9845099887',
       email: 'director@excelerate.example.com',
+      website: 'https://excelerate.example.com',
       industry: 'Education',
       subCategory: 'Coaching Centers',
       city: 'Bengaluru',
@@ -491,7 +492,8 @@ function buildSeedData() {
       companyName: 'Shree Ganesh Motors',
       contactPerson: 'Deepak Saini',
       mobile: '9910033445',
-      email: '',
+      email: 'deepak@shreeganeshmotors.example.com',
+      website: 'https://shreeganeshmotors.example.com',
       industry: 'Automotive',
       subCategory: 'New Car Dealerships',
       city: 'Delhi NCR',
@@ -521,6 +523,7 @@ function buildSeedData() {
       contactPerson: 'Dr. Kavita Rao',
       mobile: '9820177665',
       email: 'drkavita@lotusdental.example.com',
+      website: 'https://lotusdental.example.com',
       industry: 'Healthcare',
       subCategory: 'Specialty Clinics',
       city: 'Mumbai',
@@ -579,6 +582,7 @@ function buildSeedData() {
       contactPerson: 'Siddharth Malhotra',
       mobile: '9818099112',
       email: 'siddharth@emeraldcrest.example.com',
+      website: 'https://emeraldcrest.example.com',
       industry: 'Real Estate & Hospitality',
       subCategory: 'Property Developers',
       city: 'Noida',
@@ -604,6 +608,7 @@ function buildSeedData() {
       contactPerson: 'Prof. R. K. Tiwari',
       mobile: '9414022331',
       email: 'admissions@vidyamandir.example.com',
+      website: 'https://vidyamandir.example.com',
       industry: 'Education',
       subCategory: 'Colleges & Institutes',
       city: 'Udaipur',
@@ -652,6 +657,7 @@ function buildSeedData() {
       contactPerson: 'Nitin Bansal',
       mobile: '9826077119',
       email: 'nitin@medlifepharma.example.com',
+      website: 'https://medlifepharma.example.com',
       industry: 'Healthcare',
       subCategory: 'Pharma Distributors',
       city: 'Indore',
@@ -677,6 +683,7 @@ function buildSeedData() {
       contactPerson: 'Devendra Singh',
       mobile: '9829066554',
       email: 'gm@jaipurpalaceresort.example.com',
+      website: 'https://jaipurpalaceresort.example.com',
       industry: 'Real Estate & Hospitality',
       subCategory: 'Boutique Hotels & Resorts',
       city: 'Jaipur',
@@ -704,6 +711,7 @@ function buildSeedData() {
       contactPerson: 'Gaurav Sethi',
       mobile: '9811455220',
       email: 'gaurav@starlinespares.example.com',
+      website: 'https://starlinespares.example.com',
       industry: 'Automotive',
       subCategory: 'Auto Spare Parts',
       city: 'Ludhiana',
@@ -725,6 +733,7 @@ function buildSeedData() {
       contactPerson: 'Alok Chatterjee',
       mobile: '9830012398',
       email: 'alok@primepack.example.com',
+      website: 'https://primepack.example.com',
       industry: 'Manufacturing',
       subCategory: 'Packaging & Plastics',
       city: 'Kolkata',

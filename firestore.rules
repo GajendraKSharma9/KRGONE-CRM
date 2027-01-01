@@ -121,12 +121,57 @@ service cloud.firestore {
       allow update, delete: if isSuperAdmin() || (isManager() && isSameOrg(orgId));
     }
 
-    // Businesses Collection: Strict approved-user + organization isolation
+    function isValidDocId(docId) {
+      return docId.size() > 0 && docId.size() <= 128 && docId.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function isValidBusiness(data) {
+      return data.keys().hasAll(['organizationId', 'companyName'])
+        && data.organizationId is string && data.organizationId.size() > 0 && data.organizationId.size() <= 128
+        && data.companyName is string && data.companyName.size() > 0 && data.companyName.size() <= 300
+        && (!('contactPerson' in data) || (data.contactPerson is string && data.contactPerson.size() <= 200))
+        && (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 100))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('website' in data) || (data.website is string && data.website.size() <= 500))
+        && (!('industry' in data) || (data.industry is string && data.industry.size() <= 120))
+        && (!('subCategory' in data) || (data.subCategory is string && data.subCategory.size() <= 120))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 120))
+        && (!('status' in data) || (data.status is string && data.status.size() <= 40))
+        && (!('temperature' in data) || (data.temperature is string && data.temperature.size() <= 20))
+        && (!('leadTemperature' in data) || (data.leadTemperature is string && data.leadTemperature.size() <= 20))
+        && (!('assignedTelecaller' in data) || (data.assignedTelecaller is string && data.assignedTelecaller.size() <= 200))
+        && (!('assignedTelecallerId' in data) || (data.assignedTelecallerId is string && data.assignedTelecallerId.size() <= 128))
+        && (!('assignedTelecallerName' in data) || (data.assignedTelecallerName is string && data.assignedTelecallerName.size() <= 200))
+        && (!('assignedSalesperson' in data) || (data.assignedSalesperson is string && data.assignedSalesperson.size() <= 200))
+        && (!('assignedSalespersonId' in data) || (data.assignedSalespersonId is string && data.assignedSalespersonId.size() <= 128))
+        && (!('assignedSalespersonName' in data) || (data.assignedSalespersonName is string && data.assignedSalespersonName.size() <= 200))
+        && (!('nextFollowUpDate' in data) || (data.nextFollowUpDate is string && data.nextFollowUpDate.size() <= 40))
+        && (!('nextAction' in data) || (data.nextAction is string && data.nextAction.size() <= 500))
+        && (!('expectedClosureDate' in data) || (data.expectedClosureDate is string && data.expectedClosureDate.size() <= 40))
+        && (!('lastContactMode' in data) || (data.lastContactMode is string && data.lastContactMode.size() <= 40))
+        && (!('lastContactedAt' in data) || (data.lastContactedAt is string && data.lastContactedAt.size() <= 64))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64))
+        && (!('dealValue' in data) || data.dealValue is number)
+        && (!('emailSentCount' in data) || data.emailSentCount is number)
+        && (!('whatsappSentCount' in data) || data.whatsappSentCount is number)
+        && (!('callLoggedCount' in data) || data.callLoggedCount is number)
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 30 && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 80))))
+        && (!('contactChannels' in data) || (data.contactChannels is list && data.contactChannels.size() <= 10 && (data.contactChannels.size() == 0 || (data.contactChannels[0] is string && data.contactChannels[0].size() <= 40))));
+    }
+
+    // Businesses Collection: Strict approved-user + organization isolation + schema validation
     match /businesses/{businessId} {
-      allow read: if isSameOrg(resource.data.organizationId);
-      allow create: if isSameOrg(request.resource.data.organizationId);
-      allow update: if isSameOrg(resource.data.organizationId) && isSameOrg(request.resource.data.organizationId);
-      allow delete: if isSameOrg(resource.data.organizationId);
+      allow get: if isValidDocId(businessId) && isSameOrg(resource.data.organizationId);
+      allow list: if isSameOrg(resource.data.organizationId);
+      allow create: if isValidDocId(businessId)
+        && isSameOrg(request.resource.data.organizationId)
+        && isValidBusiness(request.resource.data);
+      allow update: if isValidDocId(businessId)
+        && isSameOrg(resource.data.organizationId)
+        && request.resource.data.organizationId == resource.data.organizationId
+        && isValidBusiness(request.resource.data);
+      allow delete: if isValidDocId(businessId) && isSameOrg(resource.data.organizationId);
     }
 
     // Activities Collection: Strict approved-user + organization isolation
@@ -201,9 +246,7 @@ service cloud.firestore {
       allow delete: if isSameOrg(resource.data.organizationId);
     }
 
-    function isValidDocId(docId) {
-      return docId.size() > 0 && docId.size() <= 128 && docId.matches('^[a-zA-Z0-9._-]+$');
-    }
+
 
     function isValidOutreachTemplate(data) {
       return data.keys().hasAll(['organizationId', 'name', 'category', 'createdBy'])

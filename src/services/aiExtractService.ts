@@ -1,3 +1,5 @@
+import { normalizeEmail, normalizeWebsite } from '../utils/contactFormat';
+
 export interface ExtractedLeadRecord {
   companyName: string;
   contactPerson: string;
@@ -47,15 +49,15 @@ export const aiExtractService = {
     const total = files.length;
     const deepScan = Boolean(options?.deepScan);
     const hasPdf = files.some((f) => f.mimeType === 'application/pdf');
-    const concurrency = hasPdf || total === 1 ? 1 : 2;
+    const concurrency = hasPdf || total === 1 ? 1 : Math.min(3, total);
 
     onProgress?.({
       current: 0,
       total,
       message:
         total === 1
-          ? 'Analyzing document with Gemini AI...'
-          : `Scanning ${total} pages with Gemini AI...`,
+          ? 'Extracting contacts from document...'
+          : `Scanning ${total} pages...`,
     });
 
     const pageResults: ExtractedLeadRecord[][] = new Array(total);
@@ -115,7 +117,7 @@ export const aiExtractService = {
     deepScan = false
   ): Promise<ExtractedLeadRecord[]> {
     const maxAttempts = 2;
-    const timeoutMs = 45_000;
+    const timeoutMs = 35_000;
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -156,7 +158,7 @@ export const aiExtractService = {
         clearTimeout(timeoutId);
         if (err?.name === 'AbortError') {
           throw new Error(
-            'Document scan timed out (45s). Please try scanning 1 page at a time or ensure good clarity.'
+            'Document scan timed out (35s). Please try scanning 1 page at a time or ensure sharp focus.'
           );
         }
         lastError = err instanceof Error ? err : new Error(String(err));
@@ -177,8 +179,8 @@ export const aiExtractService = {
         companyName: String(r.companyName || '').trim(),
         contactPerson: String(r.contactPerson || '').trim(),
         mobile: String(r.mobile || '').trim(),
-        email: String(r.email || '').trim(),
-        website: String(r.website || '').trim(),
+        email: normalizeEmail(r.email),
+        website: normalizeWebsite(r.website),
         industry: String(r.industry || 'General').trim() || 'General',
         status: (['New', 'Won', 'Lost'].includes(r.status) ? r.status : 'New') as 'New' | 'Won' | 'Lost',
       }))
