@@ -114,6 +114,9 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
   const [isSmtpConfigOpen, setIsSmtpConfigOpen] = useState(false);
 
   const [smtpConfig, setSmtpConfig] = useState<SmtpConfig>(() => emailService.getSmtpConfig(currentUser?.uid));
+  const [emailSendFormat, setEmailSendFormat] = useState<'plain' | 'html'>(
+    () => emailService.getSmtpConfig(currentUser?.uid).sendFormat || 'plain'
+  );
   const [copiedType, setCopiedType] = useState<string>('');
   const [loggingStatus, setLoggingStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isSendingEmail, setIsSendingEmail] = useState(false);
@@ -180,7 +183,9 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
 
   // Sync SMTP config on load
   useEffect(() => {
-    setSmtpConfig(emailService.getSmtpConfig(currentUser?.uid));
+    const cfg = emailService.getSmtpConfig(currentUser?.uid);
+    setSmtpConfig(cfg);
+    setEmailSendFormat(cfg.sendFormat || 'plain');
   }, [currentUser?.uid]);
 
   // Close dropdowns on outside click
@@ -376,11 +381,15 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
     const subject = emailSubject || buildEmailSubject(fallbackType, effectiveCompanyName, templateVars);
     const body = emailBody || buildEmailBody(fallbackType, effectiveContactPerson, effectiveCompanyName, senderInfo, templateVars);
 
-    const defaultPlainBody = buildEmailBody(fallbackType, effectiveContactPerson, effectiveCompanyName, senderInfo, templateVars);
-    const isEditedOrCustom = selectedEmailTemplate === 'custom' || isCustomEmailActive || body.trim() !== defaultPlainBody.trim();
-    const htmlBody = isEditedOrCustom
-      ? buildEmailHtmlFromBody(body)
-      : buildEmailHtml(fallbackType, effectiveContactPerson, effectiveCompanyName, senderInfo);
+    const usePlainText = emailSendFormat === 'plain';
+    let htmlBody: string | undefined;
+    if (!usePlainText) {
+      const defaultPlainBody = buildEmailBody(fallbackType, effectiveContactPerson, effectiveCompanyName, senderInfo, templateVars);
+      const isEditedOrCustom = selectedEmailTemplate === 'custom' || isCustomEmailActive || body.trim() !== defaultPlainBody.trim();
+      htmlBody = isEditedOrCustom
+        ? buildEmailHtmlFromBody(body)
+        : buildEmailHtml(fallbackType, effectiveContactPerson, effectiveCompanyName, senderInfo);
+    }
 
     try {
       const sendRes = await emailService.sendEmail({
@@ -1261,6 +1270,7 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                     currentUser={currentUser}
                     onSaved={(cfg) => {
                       setSmtpConfig(cfg);
+                      setEmailSendFormat(cfg.sendFormat || 'plain');
                       setIsSmtpConfigOpen(false);
                       setEmailError(null);
                     }}
@@ -1392,7 +1402,38 @@ export const CommunicationQuickActions: React.FC<CommunicationQuickActionsProps>
                 />
               </div>
 
-              {/* Automation Pill */}
+              {/* Format Selector & Pipeline Automation Pill */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px]">
+                <span className="font-bold text-slate-700">
+                  Delivery Format:
+                </span>
+                <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setEmailSendFormat('plain')}
+                    className={`px-2.5 py-1 rounded transition cursor-pointer ${
+                      emailSendFormat === 'plain'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    title="Best for Primary Inbox placement on new domains"
+                  >
+                    Plain-Text (Max Inbox)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEmailSendFormat('html')}
+                    className={`px-2.5 py-1 rounded transition cursor-pointer ${
+                      emailSendFormat === 'html'
+                        ? 'bg-purple-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Clean HTML
+                  </button>
+                </div>
+              </div>
+
               <div className="p-2.5 bg-blue-50/80 border border-blue-200 rounded-xl text-[11px] text-blue-900 space-y-0.5">
                 <div className="font-bold flex items-center space-x-1.5">
                   <Calendar className="w-3.5 h-3.5 text-blue-700" />

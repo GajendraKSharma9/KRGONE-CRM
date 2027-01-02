@@ -39,70 +39,37 @@ export const EMAIL_TEMPLATES: Record<'cold' | 'followup', EmailTemplateConfig> =
     id: 'cold',
     title: 'Cold Outreach (First Email)',
     badge: 'COLD OUTREACH',
-    description: 'Professional introduction exploring growth, sales, processes and tech value for new prospects.',
-    defaultSubject: 'Exploring Business Growth Opportunities for {CompanyName}',
-    template: `Dear {ContactName} Ji,
+    description: 'Short, conversational 1-to-1 introduction crafted for Primary Inbox placement.',
+    defaultSubject: 'Quick question about {CompanyName}',
+    template: `Hi {ContactName} Ji,
 
-Greetings from {SenderName}. We came across {CompanyName} and wanted to introduce KRGONE and explore whether we could be of value to your business.
+I was looking into {CompanyName} today and wanted to reach out directly.
 
-KRGONE helps businesses improve growth, sales, processes and technology through:
+We work with business owners on streamlining sales follow-ups, internal workflows, and CRM automation so teams do not lose track of enquiries.
 
-• Business Consulting & Growth
-• Digital Technology
-• Software & CRM Solutions
-• AI & Automation
+Are you currently looking at improving your sales or operations process over the next few months? Happy to share a few practical ideas on a brief call if relevant.
 
-Our focus is on identifying practical opportunities to improve business performance, streamline processes and support scalable growth.
-
-You can learn more about KRGONE here:
-🌐 www.krgone.com
-
-I wanted to understand if there is any area of your business you are currently looking to improve, automate or grow.
-
-If relevant, I would be happy to have a brief conversation and understand your requirements.
-
-Regards,
+Best regards,
 {SenderName}
-KRGONE
-Turning Knowledge into Business Growth
-📞 {SenderPhone}
-🌐 www.krgone.com
-✉ {SenderEmail}`
+{SenderPhone}`
   },
   followup: {
     id: 'followup',
     title: 'Follow-up Email (5–7 Days)',
     badge: 'FOLLOW UP',
-    description: 'Nurture and follow up on previous communication with detailed opportunity areas.',
-    defaultSubject: 'Following up — KRGONE & {CompanyName}',
-    template: `Dear {ContactName} Ji,
+    description: 'Natural 1-to-1 follow-up note without marketing links or formatting triggers.',
+    defaultSubject: 'Following up - {CompanyName}',
+    template: `Hi {ContactName} Ji,
 
-I wanted to briefly follow up on my earlier email regarding KRGONE.
+Just following up on my previous note in case it got buried.
 
-We work with businesses across Business Consulting & Growth, Digital Technology, Software & CRM Solutions, AI and Automation.
+Wanted to check if you or your team are currently exploring ways to organize customer follow-ups, sales tracking, or workflow automation at {CompanyName}.
 
-I wanted to check whether {CompanyName} is currently looking at any opportunities to:
+If this is a priority right now, feel free to reply here and we can connect for a short 10-minute conversation.
 
-• Improve sales or business growth
-• Streamline business processes
-• Implement or improve CRM/software
-• Strengthen digital technology
-• Explore AI or automation
-
-If any of these areas are currently relevant, I would be happy to understand your requirement and explore how KRGONE could help.
-
-You can also learn more about us here:
-🌐 www.krgone.com
-
-I look forward to connecting with you.
-
-Regards,
+Best regards,
 {SenderName}
-KRGONE
-Turning Knowledge into Business Growth
-📞 {SenderPhone}
-🌐 www.krgone.com
-✉ {SenderEmail}`
+{SenderPhone}`
   }
 };
 
@@ -281,40 +248,13 @@ export function buildEmailHtml(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14.5px; line-height: 1.6; color: #1e293b; margin: 0; padding: 0; background-color: #ffffff;">
-  <div style="max-width: 600px; padding: 12px 0;">
-    <p style="margin: 0 0 14px 0;">Dear ${greeting},</p>
-    
-    <p style="margin: 0 0 14px 0;">Greetings from <strong>${senderName}</strong>. We came across <strong>${company}</strong> and wanted to introduce <strong>KRGONE</strong> and explore whether we could be of value to your business.</p>
-    
-    <p style="margin: 0 0 10px 0;">KRGONE helps businesses improve growth, sales, processes and technology through:</p>
-    
-    <ul style="margin: 0 0 16px 0; padding-left: 22px; color: #0f172a;">
-      <li style="margin-bottom: 5px;"><strong>Business Consulting & Growth</strong></li>
-      <li style="margin-bottom: 5px;"><strong>Digital Technology</strong></li>
-      <li style="margin-bottom: 5px;"><strong>Software & CRM Solutions</strong></li>
-      <li style="margin-bottom: 5px;"><strong>AI & Automation</strong></li>
-    </ul>
-    
-    <p style="margin: 0 0 14px 0;">Our focus is on identifying practical opportunities to improve business performance, streamline processes and support scalable growth.</p>
-    
-    <p style="margin: 0 0 14px 0;">You can learn more about KRGONE here:<br>
-      🌐 <a href="https://www.krgone.com" target="_blank" style="color: #2563eb; text-decoration: underline; font-weight: 600;">www.krgone.com</a>
-    </p>
-    
-    <p style="margin: 0 0 14px 0;">I wanted to understand if there is any area of your business you are currently looking to improve, automate or grow.</p>
-    
-    <p style="margin: 0 0 20px 0;">If relevant, I would be happy to have a brief conversation and understand your requirements.</p>
-    
-    <div style="margin-top: 24px; padding-top: 14px; border-top: 1px solid #e2e8f0; color: #334155; font-size: 13.5px; line-height: 1.5;">
-      <p style="margin: 0 0 3px 0; font-weight: bold; color: #0f172a; font-size: 14.5px;">Regards,</p>
-      <p style="margin: 0 0 2px 0; font-weight: bold; color: #0f172a;">${senderName}</p>
-      <p style="margin: 0 0 2px 0; font-weight: 600; color: #475569;">KRGONE</p>
-      <p style="margin: 0 0 8px 0; font-style: italic; color: #64748b;">Turning Knowledge into Business Growth</p>
-      <p style="margin: 0 0 3px 0;">📞 <a href="tel:${cleanTel}" style="color: #334155; text-decoration: none;">${senderPhone}</a></p>
-      <p style="margin: 0 0 3px 0;">🌐 <a href="https://www.krgone.com" target="_blank" style="color: #2563eb; text-decoration: none;">www.krgone.com</a></p>
-      <p style="margin: 0 0 0 0;">✉ <a href="mailto:${senderEmail}" style="color: #334155; text-decoration: none;">${senderEmail}</a></p>
-    </div>
+<body style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.55; color: #1e293b; margin: 0; padding: 0;">
+  <div>
+    <p style="margin: 0 0 12px 0;">Hi ${greeting},</p>
+    <p style="margin: 0 0 12px 0;">I was looking into ${company} today and wanted to reach out directly.</p>
+    <p style="margin: 0 0 12px 0;">We work with business owners on streamlining sales follow-ups, internal workflows, and CRM automation so teams do not lose track of enquiries.</p>
+    <p style="margin: 0 0 16px 0;">Are you currently looking at improving your sales or operations process over the next few months? Happy to share a few practical ideas on a brief call if relevant.</p>
+    <p style="margin: 0;">Best regards,<br>${senderName}<br>${senderPhone}</p>
   </div>
 </body>
 </html>`;
@@ -327,41 +267,13 @@ export function buildEmailHtml(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14.5px; line-height: 1.6; color: #1e293b; margin: 0; padding: 0; background-color: #ffffff;">
-  <div style="max-width: 600px; padding: 12px 0;">
-    <p style="margin: 0 0 14px 0;">Dear ${greeting},</p>
-    
-    <p style="margin: 0 0 14px 0;">I wanted to briefly follow up on my earlier email regarding KRGONE.</p>
-    
-    <p style="margin: 0 0 14px 0;">We work with businesses across <strong>Business Consulting & Growth</strong>, <strong>Digital Technology</strong>, <strong>Software & CRM Solutions</strong>, <strong>AI and Automation</strong>.</p>
-    
-    <p style="margin: 0 0 10px 0;">I wanted to check whether <strong>${company}</strong> is currently looking at any opportunities to:</p>
-    
-    <ul style="margin: 0 0 16px 0; padding-left: 22px; color: #0f172a;">
-      <li style="margin-bottom: 5px;">Improve sales or business growth</li>
-      <li style="margin-bottom: 5px;">Streamline business processes</li>
-      <li style="margin-bottom: 5px;">Implement or improve CRM/software</li>
-      <li style="margin-bottom: 5px;">Strengthen digital technology</li>
-      <li style="margin-bottom: 5px;">Explore AI or automation</li>
-    </ul>
-    
-    <p style="margin: 0 0 14px 0;">If any of these areas are currently relevant, I would be happy to understand your requirement and explore how KRGONE could help.</p>
-    
-    <p style="margin: 0 0 14px 0;">You can also learn more about us here:<br>
-      🌐 <a href="https://www.krgone.com" target="_blank" style="color: #2563eb; text-decoration: underline; font-weight: 600;">www.krgone.com</a>
-    </p>
-    
-    <p style="margin: 0 0 20px 0;">I look forward to connecting with you.</p>
-    
-    <div style="margin-top: 24px; padding-top: 14px; border-top: 1px solid #e2e8f0; color: #334155; font-size: 13.5px; line-height: 1.5;">
-      <p style="margin: 0 0 3px 0; font-weight: bold; color: #0f172a; font-size: 14.5px;">Regards,</p>
-      <p style="margin: 0 0 2px 0; font-weight: bold; color: #0f172a;">${senderName}</p>
-      <p style="margin: 0 0 2px 0; font-weight: 600; color: #475569;">KRGONE</p>
-      <p style="margin: 0 0 8px 0; font-style: italic; color: #64748b;">Turning Knowledge into Business Growth</p>
-      <p style="margin: 0 0 3px 0;">📞 <a href="tel:${cleanTel}" style="color: #334155; text-decoration: none;">${senderPhone}</a></p>
-      <p style="margin: 0 0 3px 0;">🌐 <a href="https://www.krgone.com" target="_blank" style="color: #2563eb; text-decoration: none;">www.krgone.com</a></p>
-      <p style="margin: 0 0 0 0;">✉ <a href="mailto:${senderEmail}" style="color: #334155; text-decoration: none;">${senderEmail}</a></p>
-    </div>
+<body style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.55; color: #1e293b; margin: 0; padding: 0;">
+  <div>
+    <p style="margin: 0 0 12px 0;">Hi ${greeting},</p>
+    <p style="margin: 0 0 12px 0;">Just following up on my previous note in case it got buried.</p>
+    <p style="margin: 0 0 12px 0;">Wanted to check if you or your team are currently exploring ways to organize customer follow-ups, sales tracking, or workflow automation at ${company}.</p>
+    <p style="margin: 0 0 16px 0;">If this is a priority right now, feel free to reply here and we can connect for a short 10-minute conversation.</p>
+    <p style="margin: 0;">Best regards,<br>${senderName}<br>${senderPhone}</p>
   </div>
 </body>
 </html>`;

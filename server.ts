@@ -343,7 +343,8 @@ async function startServer() {
 
       const senderHeader = `"${fromName}" <${fromEmail}>`;
       const domainPart = fromEmail.includes("@") ? fromEmail.split("@")[1] : "krgone.com";
-      const customMessageId = `<${Date.now()}.${Math.random().toString(36).substring(2, 9)}@${domainPart}>`;
+      const entityRefToken = `krg-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+      const customMessageId = `<${entityRefToken}@${domainPart}>`;
 
       if (useApiRelay) {
         if (!apiKey) {
@@ -360,9 +361,6 @@ async function startServer() {
           reply_to: replyTo,
           subject: cleanSubject,
           text: cleanText,
-          headers: {
-            "X-Entity-Ref-ID": customMessageId,
-          },
         };
         if (cleanHtml) {
           relayPayload.html = cleanHtml;

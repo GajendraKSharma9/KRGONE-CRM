@@ -9,16 +9,18 @@ import { isDemoSession } from './demoService';
  */
 
 export type EmailDeliveryMode = 'api' | 'smtp';
+export type EmailSendFormat = 'plain' | 'html';
 
 export interface SmtpConfig {
   deliveryMode: EmailDeliveryMode;
+  sendFormat: EmailSendFormat; // 'plain' maximizes Primary Inbox placement for outreach
   host: string;
   port: number;
   secure: boolean;
   user: string; // Hostinger authentication mailbox username (e.g. info@krgone.com)
   pass: string; // Mailbox password (only needed for SMTP mode)
-  fromName: string; // Display Name (e.g. Gajendra Sharma)
-  fromEmail: string; // Verified Sender Email / Subdomain (e.g. outreach@mail.krgone.com or gajendra.sharma@krgone.com)
+  fromName: string; // Display Name (e.g. KRGONE Consulting)
+  fromEmail: string; // Verified Sender Email / Subdomain (e.g. consulting@info.krgone.com)
   replyTo: string; // Hostinger Reply-To Inbox (where prospect replies land)
   phone?: string;
 }
@@ -33,6 +35,7 @@ export interface EmailServerStatus {
 
 export const DEFAULT_HOSTINGER_CONFIG: SmtpConfig = {
   deliveryMode: 'api',
+  sendFormat: 'plain',
   host: 'smtp.hostinger.com',
   port: 465,
   secure: true,
@@ -89,10 +92,14 @@ export const emailService = {
           parsed.fromEmail === 'consulting@connect.krgone.com';
         const legacyPersonalReply = parsed.replyTo === 'gajendra.sharma@krgone.com';
 
+        const sendFormat: EmailSendFormat =
+          parsed.sendFormat === 'html' ? 'html' : 'plain';
+
         return {
           ...DEFAULT_HOSTINGER_CONFIG,
           ...parsed,
           deliveryMode: inferredMode,
+          sendFormat,
           fromName: legacyPersonalName ? DEFAULT_HOSTINGER_CONFIG.fromName : (parsed.fromName || DEFAULT_HOSTINGER_CONFIG.fromName),
           fromEmail: legacyPersonalFrom ? DEFAULT_HOSTINGER_CONFIG.fromEmail : (parsed.fromEmail || DEFAULT_HOSTINGER_CONFIG.fromEmail),
           replyTo: legacyPersonalReply ? DEFAULT_HOSTINGER_CONFIG.replyTo : (parsed.replyTo || DEFAULT_HOSTINGER_CONFIG.replyTo)
@@ -113,6 +120,7 @@ export const emailService = {
       ...existing,
       ...config,
       deliveryMode: config.deliveryMode || existing.deliveryMode || 'api',
+      sendFormat: config.sendFormat || existing.sendFormat || 'plain',
       replyTo: (config.replyTo ?? existing.replyTo ?? config.fromEmail ?? existing.fromEmail ?? '').trim(),
       port: Number(config.port || existing.port || 465),
       secure: config.port === 465 || config.secure !== false

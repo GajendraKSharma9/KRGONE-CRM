@@ -167,9 +167,9 @@ export const HostingerSmtpSettings: React.FC<HostingerSmtpSettingsProps> = ({
     setTestEmailResult(null);
 
     try {
-      const testSubject = `Inbox Verification from ${config.fromName || 'KRGONE'}`;
+      const testSubject = `Quick check - ${config.fromName || 'KRGONE Consulting'}`;
       const replyInbox = config.replyTo || config.fromEmail;
-      const testBody = `Dear ${config.fromName || 'Team'},\n\nThis message verifies that your CRM email outreach delivers cleanly to the Primary Inbox.\n\nSending From: ${config.fromEmail}\nReplies Routed To (Hostinger Inbox): ${replyInbox}\n\nRegards,\n${config.fromName}\nKRGONE\nTurning Knowledge into Business Growth\n${config.phone ? `Phone: ${config.phone}\n` : ''}Website: www.krgone.com\nReply-To: ${replyInbox}`;
+      const testBody = `Hi,\n\nSending a quick note to verify Primary Inbox delivery and reply routing.\n\nCould you reply once to confirm this message arrived in your main inbox?\n\nBest regards,\n${config.fromName}\n${config.phone || ''}`.trim();
 
       const res = await emailService.sendEmail({
         to: testEmailRecipient.trim(),
@@ -387,6 +387,42 @@ export const HostingerSmtpSettings: React.FC<HostingerSmtpSettingsProps> = ({
             Whenever any contact clicks <strong>Reply</strong>, their email goes directly to this{' '}
             <strong>Hostinger mailbox</strong> — even when sending from a protected subdomain.
           </p>
+        </div>
+
+        {/* Message Format Selector (Plain-Text Max Primary Inbox vs Clean HTML) */}
+        <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="text-xs font-bold text-slate-800 block">
+              Message Format (Primary Inbox Protection)
+            </span>
+            <span className="text-[11px] text-slate-500">
+              Plain-Text sends without HTML styling or tracked tags—best for new domains to avoid Spam/Promotions.
+            </span>
+          </div>
+          <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => setConfig({ ...config, sendFormat: 'plain' })}
+              className={`px-3 py-1.5 rounded-md transition cursor-pointer ${
+                (config.sendFormat || 'plain') === 'plain'
+                  ? 'bg-emerald-600 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Plain-Text (Max Inbox)
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfig({ ...config, sendFormat: 'html' })}
+              className={`px-3 py-1.5 rounded-md transition cursor-pointer ${
+                config.sendFormat === 'html'
+                  ? 'bg-purple-600 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Clean 1-to-1 HTML
+            </button>
+          </div>
         </div>
 
         {/* Hostinger SMTP Password Credentials (ONLY when SMTP mode selected) */}
@@ -608,6 +644,12 @@ export const HostingerSmtpSettings: React.FC<HostingerSmtpSettingsProps> = ({
                     <div className="text-[11px] font-mono text-slate-600 bg-slate-50 p-1.5 rounded border border-slate-100 break-all">
                       Type: TXT | Host: _dmarc | Value: v=DMARC1; p=quarantine; rua=mailto:{config.replyTo || `info@${replyDomain}`}
                     </div>
+                  </div>
+                  <div className="p-3 bg-emerald-50/70 rounded-lg border border-emerald-200 space-y-1">
+                    <span className="font-bold text-emerald-950 block">4. Disable Open &amp; Click Tracking for Primary Inbox</span>
+                    <p className="text-[11px] text-emerald-900">
+                      Keep <strong>Open Tracking</strong> and <strong>Click Tracking</strong> turned <strong>OFF</strong> on <span className="font-mono">{sendDomain}</span> in your email relay domain settings, and use <strong>Plain-Text (Max Inbox)</strong> mode so Gmail does not route messages to Promotions.
+                    </p>
                   </div>
                 </>
               ) : (
